@@ -137,6 +137,10 @@ MVP를 빠르게 출시해야 하는 스타트업 입장에서 인프라를 과�
 <p>
 <img width="2188" height="186" alt="image" src="https://github.com/user-attachments/assets/b24233a9-3e74-4ca3-9f22-c2f16ec0b9ec" />
 </p>
+<p>Azure - D2as v6</p>
+<p>
+<img width="2400" height="448" alt="image" src="https://github.com/user-attachments/assets/2d18545d-b9c5-44f5-92cf-b7783e71dfd7" />
+</p>
 <h3>CPU 2v Memory 8G  인스턴스 비교</h3>
 
 인스턴스 | 가격 (달러) | 원화
