@@ -81,5 +81,5 @@
 ## 하위 위키 보기
 - [Frontend Wiki 바로가기](#)
 - [Backend Wiki 바로가기](#)
-- [Cloud Wiki](Cloud-Wiki)
+- [Cloud Wiki 바로가기](Cloud-Wiki)
 
