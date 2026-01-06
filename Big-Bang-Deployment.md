@@ -103,21 +103,69 @@ MVP를 빠르게 출시해야 하는 스타트업 입장에서 인프라를 과�
 
 <img width="800" height="600" alt="image" src="https://github.com/user-attachments/assets/69893122-8a20-4855-a899-6937373cf4f5" />
 
+## AWS로 인스턴스를 선정한 이유
+<ul>
+<li>AWS 는 클라우드 서비스 중 가장 많은 점유율을 띄고 있으며 많은 레퍼런스가 있습니다.
+<ul>
+<li>많이 쓰는 만큼 운영 노하우나 자료가 많아서, 실제로 문제 생겼을 때 대응이 빠를 거라고 봤습니다.</li>
+</ul>
+</li>
+<li>AWS 는 이미 익숙하게 많이 사용해왔고 러닝커브가 적습니다.
+<ul>
+<li>그래서 빠른 배포라는 목적이랑 더 잘 맞았습니다.</li>
+</ul>
+</li>
+<li>GCP 와 AWS 를 비교한 후 , 비용을 비교한 결과 큰 차이가 없었습니다.</li>
+</ul>
+<p>상대적으로 비슷한 스펙의 저렴한 gcp 의  t2a 시리즈 는 서울 리전을 제공하지 않아 제외했습니다.</p>
+<p>모든 가격비교는 서울리전으로 필터링한 후 진행했습니다. 또한, 인스턴스 요금제는 할인형을 제외한 온디맨드 가격으로 비교했습니다.</p>
+<p>비교 대상</p>
+<ul>
+<li>t4g(AWS)</li>
+<li>e2-standard</li>
+<li>t2d-standard</li>
+</ul>
+<p>GCP - e2-standard</p>
+<p>
+<img width="1842" height="210" alt="image" src="https://github.com/user-attachments/assets/883c5cff-a2dc-484e-9a51-071c7e07ac01" />
+</p>
+<p>GCP - t2d 시리즈</p>
+<p>
+<img width="2674" height="540" alt="image" src="https://github.com/user-attachments/assets/962f1cd1-28a0-4968-846a-c83fc4566c34" />
+</p>
+<p>AWS -  t4g.large</p>
+<p>
+<img width="2188" height="186" alt="image" src="https://github.com/user-attachments/assets/b24233a9-3e74-4ca3-9f22-c2f16ec0b9ec" />
+</p>
+<h3>CPU 2v Memory 8G  인스턴스 비교</h3>
 
-### EC2 인스턴스 스펙 선정: t4g.large
+인스턴스 | 가격 (달러) | 원화
+-- | -- | --
+e2-standard-2 (GCP) | 61.8 | 89,381
+t2d-standard-2 (GCP) | 78.1 | 112,956
+t4g.large (AWS) | 59.9 | 86,633
+
+
+<p><strong>신뢰성이 높은 서비스</strong>를 제공받을 수 있고 <strong>익숙한 AWS</strong>를 사용함으로써 빠른 배포를 하겠다는 목적과 부합합니다. 비용 측면에서도 같은 컴퓨팅 파워 기준으로 비교했을 때, 표준형/ARM 범용형 시리즈와 비교해도 오히려 <strong>더 저렴하다는</strong> 점을 확인했습니다.</p>
+<p>위와 같은 이유를 종합적으로 고려한 결과, <strong>빌리지는 AWS의 t4g 시리즈로 단일 인스턴스를 구성하는 것으로 결정했습니다.</strong></p>
+<!-- notionvc: 24ea483d-9585-4b03-8eba-3fe40d14d48a -->
+
+---
+
+### EC2 인스턴스 스펙  선정: t4g.medium, large , small
 
 **트래픽 스파이크 시 - 동시접속 50명 + 모든 컴포넌트**를 감당할 수 있는 최소 스펙을 산정합니다.
 
 **각 컴포넌트별 최소 리소스 요구량**:
 
-| 컴포넌트 | RAM 사용량 | 비고 |
-| --- | --- | --- |
-| Frontend | 0.3~0.5GB | 빌드된 정적 파일 서빙 |
-| Backend | 1GB~ 1.5GB | JVM 힙 최소화 |
-| Database | 1~1.5GB | MySQL 기본 설정 |
-| AI | 0.5~1GB | 외부 API 호출 방식 시 최소화 |
-| OS/기타 | 1GB | 시스템 운영 |
-| **합계** | **약 4~5.5GB** |  |
+| 컴포넌트 | RAM 사용량 | 비고 | 참고링크 | 참고링크 2 |
+| --- | --- | --- | --- | --- |
+| Frontend | 0.3~0.5GB | 빌드된 정적 파일 서빙 | [[250 ram으로 돌렸다는 글](https://community.fly.io/t/high-memory-usage-in-deployed-next-js-project/12954)](https://community.fly.io/t/high-memory-usage-in-deployed-next-js-project/12954) | [[250은 버거웠고 500부터 할만 했다는 글](https://github.com/vercel/next.js/discussions/50112)](https://github.com/vercel/next.js/discussions/50112) |
+| Backend | 1GB~ 1.5GB | JVM 힙 최소화 | [[jvm 스레드 다이어트 게시물](https://www.baeldung.com/spring-boot-memory-usage-optimization)](https://www.baeldung.com/spring-boot-memory-usage-optimization) |  |
+| Database | 0.8GB | MySQL 기본 설정 |  |  |
+|  |  |  |  |  |
+| OS/기타 | 0.5GB | 시스템 운영 | [[우분투 실행 시 250-500MB 든다는 글](https://www.quora.com/How-much-RAM-is-sufficient-for-running-Ubuntu)](https://www.quora.com/How-much-RAM-is-sufficient-for-running-Ubuntu) |  |
+| **합계** | **약 3.5GB** |  |  |  |
 
 **인스턴스 비교**:
 
