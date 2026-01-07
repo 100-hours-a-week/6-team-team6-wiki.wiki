@@ -267,6 +267,8 @@ mongo와 mysql 이외에도 사용되는 메모리가 있을 것을 감안하여
   * WAS: 709MB
   * 기타: MongoDB(100MB+), Tomcat Thread(10MB), OS 기본 점유 등 포함
 
+<img width="384" height="472" alt="image" src="https://github.com/user-attachments/assets/f089cb48-3a32-4ba8-8443-7bcfb8e93563" />
+
 ### 2. 부하 테스트 결과 (VUs 10 기준)
 | 시나리오 | 대상 | 피크 메모리 (Peak) | 메모리 상승폭 (Delta) |
 | :--- | :--- | :--- | :--- |
