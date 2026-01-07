@@ -260,20 +260,23 @@ mongo와 mysql 이외에도 사용되는 메모리가 있을 것을 감안하여
 <summary>서버 메모리 부하 테스트 및 수용량 실험</summary>
 <br>
 
-### 1. 초기 환경 및 베이스라인
-* 서버 스펙: RAM 8GB
+### 1. 실험 환경
+* 서버 스펙: RAM 4GB
 * 초기 메모리 총 사용량: 약 2GB (트래픽 유입 전)
   * MySQL: 476MB (Buffer Pool 128MB 포함 / 순수 오버헤드 약 350MB)
   * WAS: 709MB
   * 기타: MongoDB(100MB+), Tomcat Thread(10MB), OS 기본 점유 등 포함
 
-<img width="384" height="472" alt="image" src="https://github.com/user-attachments/assets/f089cb48-3a32-4ba8-8443-7bcfb8e93563" />
+<img width="562" height="542" alt="image" src="https://github.com/user-attachments/assets/4f7ed570-30ec-4f13-b4ba-b914f0922542" />
+
 
 ### 2. 부하 테스트 결과 (VUs 10 기준)
 | 시나리오 | 대상 | 피크 메모리 (Peak) | 메모리 상승폭 (Delta) |
 | :--- | :--- | :--- | :--- |
 | 개인프로젝트 읽기쓰기 | MySQL | ~900 MB | + 0.55 GB |
 | 개인프로젝트 읽기쓰기 | WAS | ~900 MB | + 0.20 GB |
+
+<img width="384" height="472" alt="image" src="https://github.com/user-attachments/assets/f089cb48-3a32-4ba8-8443-7bcfb8e93563" />
 
 
 ### 3. 수용량 산정
