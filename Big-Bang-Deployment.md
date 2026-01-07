@@ -103,57 +103,126 @@ MVP를 빠르게 출시해야 하는 스타트업 입장에서 인프라를 과�
 
 <img width="800" height="600" alt="image" src="https://github.com/user-attachments/assets/69893122-8a20-4855-a899-6937373cf4f5" />
 
-## AWS로 인스턴스를 선정한 이유
-<ul>
-<li>AWS 는 클라우드 서비스 중 가장 많은 점유율을 띄고 있으며 많은 레퍼런스가 있습니다.
-<ul>
-<li>많이 쓰는 만큼 운영 노하우나 자료가 많아서, 실제로 문제 생겼을 때 대응이 빠를 거라고 봤습니다.</li>
-</ul>
-</li>
-<li>AWS 는 이미 익숙하게 많이 사용해왔고 러닝커브가 적습니다.
-<ul>
-<li>그래서 빠른 배포라는 목적이랑 더 잘 맞았습니다.</li>
-</ul>
-</li>
-<li>GCP 와 AWS 를 비교한 후 , 비용을 비교한 결과 큰 차이가 없었습니다.</li>
-</ul>
-<p>상대적으로 비슷한 스펙의 저렴한 gcp 의  t2a 시리즈 는 서울 리전을 제공하지 않아 제외했습니다.</p>
-<p>모든 가격비교는 서울리전으로 필터링한 후 진행했습니다. 또한, 인스턴스 요금제는 할인형을 제외한 온디맨드 가격으로 비교했습니다.</p>
-<p>비교 대상</p>
-<ul>
-<li>t4g(AWS)</li>
-<li>e2-standard</li>
-<li>t2d-standard</li>
-</ul>
-<p>GCP - e2-standard</p>
-<p>
-<img width="1842" height="210" alt="image" src="https://github.com/user-attachments/assets/883c5cff-a2dc-484e-9a51-071c7e07ac01" />
-</p>
-<p>GCP - t2d 시리즈</p>
-<p>
-<img width="2674" height="540" alt="image" src="https://github.com/user-attachments/assets/962f1cd1-28a0-4968-846a-c83fc4566c34" />
-</p>
-<p>AWS -  t4g.large</p>
-<p>
-<img width="2188" height="186" alt="image" src="https://github.com/user-attachments/assets/b24233a9-3e74-4ca3-9f22-c2f16ec0b9ec" />
-</p>
-<p>Azure - D2as v6</p>
-<p>
-<img width="2400" height="448" alt="image" src="https://github.com/user-attachments/assets/2d18545d-b9c5-44f5-92cf-b7783e71dfd7" />
-</p>
-<h3>CPU 2v Memory 8G  인스턴스 비교</h3>
+### 1.5 클라우드 서비스 선정
 
-인스턴스 | 가격 (달러) | 원화
--- | -- | --
-e2-standard-2 (GCP) | 61.8 | 89,381
-t2d-standard-2 (GCP) | 78.1 | 112,956
-t4g.large (AWS) | 59.9 | 86,633
+- 서울 리전을 제공하고 사용자 점유율이 높은 클라우드 사업자 GCP, AWS, NCP, AWS 를 선정하고 비용을 분석했습니다.
+- 모든 가격 비교는 서울 리전 기준으로 진행했으며, 인스턴스 요금제는 할인형을 제외한 온디맨드 가격으로 비교했습니다.
+- Arm 기반 , x86 기반 프로세서를 탑재한 Server를 비교합니다.
 
+### 비교 기준
 
-<p><strong>신뢰성이 높은 서비스</strong>를 제공받을 수 있고 <strong>익숙한 AWS</strong>를 사용함으로써 빠른 배포를 하겠다는 목적과 부합합니다. 비용 측면에서도 같은 컴퓨팅 파워 기준으로 비교했을 때, 표준형/ARM 범용형 시리즈와 비교해도 오히려 <strong>더 저렴하다는</strong> 점을 확인했습니다.</p>
-<p>위와 같은 이유를 종합적으로 고려한 결과, <strong>빌리지는 AWS의 t4g 시리즈로 단일 인스턴스를 구성하는 것으로 결정했습니다.</strong></p>
-<!-- notionvc: 24ea483d-9585-4b03-8eba-3fe40d14d48a -->
+| 항목 | 기준 |
+| --- | --- |
+| 스펙 | 2 vCPU, 4GB RAM (동일 조건) |
+| 리전 | 한국 (서울/Korea) |
+| 과금 방식 | 온디맨드 (시간당 과금) |
+| 비교 대상 | Burstable 또는 범용 인스턴스 |
 
+### x86 기반 인스턴스 비교
+
+| 클라우드 | 인스턴스 타입 | vCPU | RAM | 프로세서 | 시간당 비용 | 월 비용 (730h) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **AWS** | t3.medium | 2 | 4GB | Intel Xeon | $0.052 | ~$38 (55,000원) |
+| **AWS** | t3a.medium | 2 | 4GB | AMD EPYC | $0.0468 | ~$34(49,200원) |
+| **GCP** | e2-medium | 2 | 4GB | Intel/AMD | $0.04298286 | ~$31 (44,800원) |
+| NCP(1세대) | c2-g2-h50 | 2 | 4GB | Intel | 96원 | 69,000원 |
+| NCP(2세대) | Standard-g1 | 2 | 4GB | Intel | 96 원 | 69,000 원 |
+| NCP(3세대) | c2-g3
+c2-g3a | 2 | 4GB | Intel/AMD | 110 원 | 78,740 원 |
+| **Azure** | B2ls v2 | 2 | 4GB | Intel Xeon | **$0.0478** | ~$34(49,200원) |
+
+---
+
+### ARM 기반 인스턴스 비교
+
+| 클라우드 | 인스턴스 타입 | vCPU | RAM | 프로세서 | 시간당 비용 | 월 비용 (730h) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **AWS** | t4g.medium | 2 | 4GB | Graviton2 (ARM) | $0.0416 | ~$30(43,400원) |
+| **GCP** | Tau T2A | - | - | Asia 서울 리전 미지원 | - | - |
+| **NCP** | - | - | - | ARM 미지원 | - | - |
+| **Azure** | Bps v2 시리즈 | - | - | Asia 서울 리전 미지원 | - | - |
+
+---
+
+### 전체 비용 비교 요약
+
+| 순위 | 클라우드 | 인스턴스 | 아키텍처 | 월 비용 |
+| --- | --- | --- | --- | --- |
+| 1 | **AWS** | **t4g.medium** | **ARM** | 43,400원 |
+| 2 | GCP | e2-medium | x86 | 44,800원 |
+| 3 | Azure | B2ls v2 | x86 | 49,200원 |
+| 3 | AWS | t3a.medium | x86 | 49,200원 |
+| 5 | AWS | t3.medium | x86 | 55,000원 |
+| 6 | NCP | c2-g2-h50 | x86 | 69,000원 |
+| 7 | NCP | Standard-g1 | x86 | 69,000원 |
+| 8 | NCP | c2-g3
+c2-g3a | x86 | 78,740원 |
+
+### 최종적으로 AWS를 선정 이유 :
+
+- 국내 리전(서울)으로 낮은 레이턴시 확보
+- AWS 는 가장 많은 사용자 점유율 보이고 있고 AWS 서비스에 필요한 레퍼런스가 풍부합니다.
+- 팀원 모두 AWS를 익숙하게 사용해왔기 때문에 러닝 커브가 적습니다.
+    - MVP 출시를 위한 빠른 배포라는 목표와 잘 부합합니다.
+- 향후 서비스 확장시 다양한 AWS 관리형 서비스와의 통합을 고려했습니다.
+- AWS의 t3 가 55,000원으로 비싸지만, Arm 프로세서 기반의 t4g 를 서버로 이용하면 비용절감이 가능하다고 판단했습니다.
+
+### 1.6 ARM (t4g) 선택 시 고려사항
+
+t4g는 x86 대비 20% 저렴하지만, ARM 아키텍처 사용으로 인한 **호환성 이슈**를 인지해야 합니다.
+
+**우리 기술 스택의 ARM 호환성 검토**
+
+| 기술 | ARM 지원 여부 | 비고 |
+| --- | --- | --- |
+| Java (Spring Boot) | 지원 | OpenJDK ARM64 정식 지원 |
+| Node.js (Next.js) | 지원 | v12 이상 ARM64 정식 지원 |
+| Python (FastAPI) | 지원 | 문제 없음 |
+| MySQL | 지원 | ARM64 공식 이미지 제공 |
+| Nginx | 지원 | ARM64 공식 이미지 제공 |
+
+우리 기술 스택은 모두 ARM을 지원하므로 호환성 문제 없음
+
+**문제점 및 대응 방안**
+
+- 일부 npm native 모듈  ARM 미지원 패키지 존재 가능 - 대체 패키지 사용 또는 소스 빌드
+- docker 이미지 x86 전용 이미지 사용 불가- Docker buildx로 다중 플랫폼 이미지 빌드
+
+### 도커 관련 호환성 문제
+
+<img width="1948" height="752" alt="image" src="https://github.com/user-attachments/assets/140ba976-6534-4733-b30c-96d438419883" />
+
+> 저장소 설치 시 arm64 용 커맨드를 입력해야 합니다.
+> 
+
+### 도커 이미지 호환성 문제
+
+- 일부 이미지는 x86-64만 지원하는 경우가 있습니다.
+- 해당 부분은 커스텀 이미지만을 사용하는 경우가 많고 대부분의 서비스는 Arm을 지원합니다.
+- 만약, 지원하지 않는 이미지를 사용해야 한다면, 해당 이미지와 공개된 도커파일을 가져와서 멀티 플랫폼 이미지 빌드를 해서 사용하면 됩니다.
+
+bash
+
+```bash
+docker buildx create --use
+docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push .
+```
+
+---
+
+### 최종 선택: t4g.large
+
+| 항목 | 선택 | 근거 |
+| --- | --- | --- |
+| 인스턴스 | **t4g.large** | ARM 호환성 확보됨, 월 20% 비용 절감 |
+| 스펙 | 2 vCPU, 8GB RAM | 동시접속 10명(스파이크 50명) 감당 가능 |
+| 월 비용 | **~$30 (약 4만원)** | 스타트업 예산에 적합 |
+
+**t4g 선택 이유 요약**
+
+1. **비용 효율**: t3 대비 20% 저렴
+2. **호환성 확보**: 우리 기술 스택 모두 ARM 지원
+3. **대응 방안 존재**: ARM 미지원 이미지는 buildx로 직접 빌드
 ---
 
 ### EC2 인스턴스 스펙  선정: t4g.medium, large , small
