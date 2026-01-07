@@ -221,7 +221,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push 
 3. **대응 방안 존재**: ARM 미지원 이미지는 buildx로 직접 빌드
 ---
 
-### EC2 인스턴스 스펙  선정: t4g.medium, large , small
+### 1.7 EC2 인스턴스 스펙  선정: t4g.medium, large , small
 
 **트래픽 스파이크 시 - 동시접속 50명 + 모든 컴포넌트**를 감당할 수 있는 최소 스펙을 산정합니다.
 
@@ -307,7 +307,7 @@ mongo와 mysql 이외에도 사용되는 메모리가 있을 것을 감안하여
 - 동시접속 50명 + 모든 컴포넌트 운영 가능
 - 약 2.5GB 여유 공간으로 예상치 못한 부하 대응
 
-### **1.4 아키텍처 선택 근거**
+### **1.8 아키텍처 선택 근거**
 
 ### **인스턴스 스펙 선정: 비용 vs 안정성 트레이드오프**
 
