@@ -230,33 +230,12 @@ docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push 
 | 컴포넌트 | RAM 사용량 | 비고 | 참고링크 | 참고링크 2 |
 | --- | --- | --- | --- | --- |
 | Frontend | 0.3~0.5GB | 빌드된 정적 파일 서빙 | [[250 ram으로 돌렸다는 글](https://community.fly.io/t/high-memory-usage-in-deployed-next-js-project/12954)](https://community.fly.io/t/high-memory-usage-in-deployed-next-js-project/12954) | [[250은 버거웠고 500부터 할만 했다는 글](https://github.com/vercel/next.js/discussions/50112)](https://github.com/vercel/next.js/discussions/50112) |
-| Backend | 1GB~ 1.5GB | JVM 힙 최소화 | [[jvm 스레드 다이어트 게시물](https://www.baeldung.com/spring-boot-memory-usage-optimization)](https://www.baeldung.com/spring-boot-memory-usage-optimization) |  |
-| Database | 0.8GB | MySQL 기본 설정 |  |  |
-|  |  |  |  |  |
-| OS/기타 | 0.5GB | 시스템 운영 | [[우분투 실행 시 250-500MB 든다는 글](https://www.quora.com/How-much-RAM-is-sufficient-for-running-Ubuntu)](https://www.quora.com/How-much-RAM-is-sufficient-for-running-Ubuntu) |  |
-| **합계** | **약 3.5GB** |  |  |  |
-
-
-컴포넌트 | RAM 사용량 | 비고 | 참고링크 | 참고링크 2
--- | -- | -- | -- | --
-Frontend | 0.3~0.5GB | 빌드된 정적 파일 서빙 | 250 ram으로 돌렸다는 글 | 250은 버거웠고 500부터 할만 했다는 글
-Backend | 0.7GB | JVM 힙 최소화 | jvm 스레드 다이어트 게시물 |  
-Database | 0.5GB | MySQL 기본 설정 |   |  
-  |   |   |   |  
-OS/기타 | 0.3GB | 시스템 운영 | 우분투 실행 시 250-500MB 든다는 글 |  
-합계 | 약 2.5GB |   |   |  
-  |   |   |   |  
-
-
-<!-- notionvc: 3f89c959-efe3-4691-a5d8-39279ec9d8b7 -->| 컴포넌트 | RAM 사용량 | 비고 | 참고링크 | 참고링크 2 |
-| --- | --- | --- | --- | --- |
-| Frontend | 0.3~0.5GB | 빌드된 정적 파일 서빙 | [[250 ram으로 돌렸다는 글](https://community.fly.io/t/high-memory-usage-in-deployed-next-js-project/12954)](https://community.fly.io/t/high-memory-usage-in-deployed-next-js-project/12954) | [[250은 버거웠고 500부터 할만 했다는 글](https://github.com/vercel/next.js/discussions/50112)](https://github.com/vercel/next.js/discussions/50112) |
 | Backend | 0.7GB | JVM 힙 최소화 | [[jvm 스레드 다이어트 게시물](https://www.baeldung.com/spring-boot-memory-usage-optimization)](https://www.baeldung.com/spring-boot-memory-usage-optimization) |  |
 | Database | 0.5GB | MySQL 기본 설정 |  |  |
 |  |  |  |  |  |
 | OS/기타 | 0.3GB | 시스템 운영 | [[우분투 실행 시 250-500MB 든다는 글](https://www.quora.com/How-much-RAM-is-sufficient-for-running-Ubuntu)](https://www.quora.com/How-much-RAM-is-sufficient-for-running-Ubuntu) |  |
-| **합계** | **약 2.5GB** |  |  |  |
-|  |  |  |  |  |
+| **합계** | 약 2.5GB |  |  |  |
+
 
 
 
