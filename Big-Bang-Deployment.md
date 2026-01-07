@@ -234,37 +234,35 @@ docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push 
 | Database | 0.5GB | MySQL 기본 설정 |  |  |
 |  |  |  |  |  |
 | OS/기타 | 0.3GB | 시스템 운영 | [[우분투 실행 시 250-500MB 든다는 글](https://www.quora.com/How-much-RAM-is-sufficient-for-running-Ubuntu)](https://www.quora.com/How-much-RAM-is-sufficient-for-running-Ubuntu) |  |
-| **합계** | 약 2.5GB |  |  |  |
+| **합계** | 약 2GB |  |  |  |
 
 
 
 
 **사용하는 메모리 계산**
 
-mongo와 mysql 이외에도 사용되는 메모리가 있을 것을 감안하여, 평균 동시 접속자 1명당 0.1GB를 사용할 것으로 산정하겠다.
+mongo와 mysql 이외에도 사용되는 메모리가 있을 것을 감안하여, 평균 동시 접속자 1명당 75MB를 사용할 것으로 산정하겠다.
 
 
-현재 트래픽 받기 전을 기준으로 했을 때, 기본 메모리 사용량이 2.5GB 수준이다.
+현재 트래픽 받기 전을 기준으로 했을 때, 기본 메모리 사용량이 2GB 수준이다.
 
 안정적인 서비스를 위한 메모리 목표 사용량을 80% 이하로 기준하고 비교한 결과,
 
 4GB : 
 
-- 동시접속자 5-6명 예상
+- 동시접속자 8-10명 예상
 
 8GB :
 
-- 안정적인 서비스를 위한 메모리 목표 사용량을 80% 이하로 기준했을 때, 동시접속자 40명 정도 까지는 안정적으로 수용할 수 있을 것으로 추정된다.
-
-[[보통 jvm은 메모리의 70프로정도 잡으라는 글](https://techdocs.broadcom.com/us/en/ca-enterprise-software/it-operations-management/capacity-management/2-9-2/installing/capacity-command-center/post-installation-tasks/increase-jvm-heap-size.html)](https://techdocs.broadcom.com/us/en/ca-enterprise-software/it-operations-management/capacity-management/2-9-2/installing/capacity-command-center/post-installation-tasks/increase-jvm-heap-size.html)
+- 동시접속자 50명 정도 까지는 안정적으로 수용할 수 있을 것으로 추정된다.
 
 <details>
 <summary>서버 메모리 부하 테스트 및 수용량 실험</summary>
 <br>
 
-### 1. 초기 환경 및 베이스라인 (Baseline)
+### 1. 초기 환경 및 베이스라인
 * 서버 스펙: RAM 8GB
-* 초기 메모리 총 사용량: 약 2.5GB (트래픽 유입 전)
+* 초기 메모리 총 사용량: 약 2GB (트래픽 유입 전)
   * MySQL: 476MB (Buffer Pool 128MB 포함 / 순수 오버헤드 약 350MB)
   * WAS: 709MB
   * 기타: MongoDB(100MB+), Tomcat Thread(10MB), OS 기본 점유 등 포함
@@ -272,22 +270,19 @@ mongo와 mysql 이외에도 사용되는 메모리가 있을 것을 감안하여
 ### 2. 부하 테스트 결과 (VUs 10 기준)
 | 시나리오 | 대상 | 피크 메모리 (Peak) | 메모리 상승폭 (Delta) |
 | :--- | :--- | :--- | :--- |
-| 쓰기 작업 | MySQL | ~900 MB | + 0.55 GB |
-| (Write) | WAS | ~900 MB | + 0.20 GB |
-| 읽기 작업 | MySQL | ~1.3 GB | + 0.95 GB |
-| (Read) | WAS | ~1.3 GB | + 0.60 GB |
+| 개인프로젝트 읽기쓰기 | MySQL | ~900 MB | + 0.55 GB |
+| 개인프로젝트 읽기쓰기 | WAS | ~900 MB | + 0.20 GB |
 
-> 관측 결과: 동일 VUs(10) 기준, 조회(Read) 작업이 쓰기 작업 대비 순간적인 메모리 스파이크가 약 1.4~1.5배 더 높게 발생함.
 
 ### 3. 수용량 산정
 ① 사용자 당 리소스 비용 산정
-* MySQL/WAS 상승분을 1인당 0.1GB로 산정.
+* MySQL/WAS 상승분을 1인당 75MB로 산정.
 
 ② 최대 수용 동시 접속자 수 (Concurrent Users)
 * 목표 안정성 기준: 전체 메모리의 75% (Socket 연결 및 스파이크 대비 여유분 확보)
-* 산식: (전체 8GB × 0.75 - 초기 2.5GB) ÷ 1인당 0.1GB
+* 산식: (전체 8GB × 0.75 - 초기 2GB) ÷ 1인당 75MB
 * 결론:
-  > 안정적인 서비스를 위해 동시 접속자 약 40명 수용 가능할 것으로 추정
+  > 안정적인 서비스를 위해 동시 접속자 약 50명 수용 가능할 것으로 추정
 
 [[보통 jvm은 메모리의 70프로정도 잡으라는 글](https://techdocs.broadcom.com/us/en/ca-enterprise-software/it-operations-management/capacity-management/2-9-2/installing/capacity-command-center/post-installation-tasks/increase-jvm-heap-size.html)](https://techdocs.broadcom.com/us/en/ca-enterprise-software/it-operations-management/capacity-management/2-9-2/installing/capacity-command-center/post-installation-tasks/increase-jvm-heap-size.html)
 
