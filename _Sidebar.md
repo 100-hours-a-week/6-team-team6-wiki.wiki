@@ -16,3 +16,4 @@
 1. [Frontend Wiki](Frontend-Wiki)
 2. [Backend Wiki](Backend-Wiki)
 3. [Cloud Wiki](Cloud-Wiki)
+3. [AI Wiki](AI-Wiki)
