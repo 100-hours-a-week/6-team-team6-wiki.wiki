@@ -188,7 +188,7 @@ t4g는 x86 대비 20% 저렴하지만, ARM 아키텍처 사용으로 인한 **�
 
 ### 도커 관련 호환성 문제
 
-<img width="1948" height="752" alt="image" src="https://github.com/user-attachments/assets/140ba976-6534-4733-b30c-96d438419883" />
+<img width="700" height="300" alt="image" src="https://github.com/user-attachments/assets/140ba976-6534-4733-b30c-96d438419883" />
 
 > 저장소 설치 시 arm64 용 커맨드를 입력해야 합니다.
 > 
@@ -290,7 +290,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push 
 
 ### **2. 아키텍처 구성**
 
-**Public Subnet - 단일 EC2 인스턴스 (t4g.large)**
+**Public Subnet - 단일 EC2 인스턴스 (t3.medium)**
 
 | **구성 요소** | **기술 스택** | **역할** |
 | --- | --- | --- |
@@ -302,10 +302,12 @@ docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push 
 
 ### **2.2 요청 흐름**
 
-`사용자 → Route 53 (DNS) → Internet Gateway → Nginx
+```bash
+사용자 → Route 53 (DNS) → Internet Gateway → Nginx
     ├── / → Next.js (Frontend)
     ├── /api → Spring Boot (Backend) → MySQL
-    └── /ai → FastAPI (AI Server) → MySQL`
+    └── /ai → FastAPI (AI Server) → MySQL
+```
 
 ### **2.3 배포 전/후 상태**
 
@@ -376,35 +378,29 @@ docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push 
 
 ### **2단계 : 배포 실행**
 
-| **단계** | **작업** | **명령어** | **소요 시간** |
+| 단계 | 작업 | 명령어 | 소요 시간 |
 | --- | --- | --- | --- |
 | 2-1 | EC2 SSH 접속 | `ssh -i key.pem ubuntu@<IP>` | 30초 |
-| 2-2 | 현재 버전 백업 | `cp -r /home/ubuntu/app /home/ubuntu/app_backup_$(date +%Y%m%d)` | 30초 |
-| 2-3 | DB 백업 | `mysqldump -u user -p moa_db > backup_$(date +%Y%m%d).sql` | 1분 |
-| 2-4 | 서비스 중지 (BE) | `sudo systemctl stop backend` | 10초 |
-| 2-5 | 서비스 중지 (AI) | `sudo systemctl stop aiservice` | 10초 |
-| 2-6 | 파일 업로드 (BE) | `scp app.jar ubuntu@<IP>:/home/ubuntu/` | 30초 |
-| 2-7 | 파일 업로드 (FE) | `scp -r build/* ubuntu@<IP>:/var/www/html/` | 30초 |
-| 2-8 | 파일 업로드 (AI) | `scp -r ai-server/* ubuntu@<IP>:/home/ubuntu/ai-server/` | 30초 |
-| 2-9 | 서비스 시작 (BE) | `sudo systemctl start backend` | 30초 |
-| 2-10 | 서비스 시작 (AI) | `sudo systemctl start aiservice` | 30초 |
+| 2-2 | 배포 파일 업로드 | `scp app_new.jar build_new/ ai-server_new/ ubuntu@<IP>:/home/ubuntu/` | 1분 |
+| 2-3 | **배포 스크립트 실행** | `./deploy.sh` | 3분 |
+| 2-4 | 헬스체크 자동 실행 | (deploy.sh 내부에서 자동 실행) | 1~2분 |
 
 **예상 다운타임: 약 3~5분**
 
-### **Phase 3: 사후 확인**
+### **3단계: 사후 확인**
 
-| **단계** | **작업** | **확인 방법** | **소요 시간** |
+| 단계 | 작업 | 확인 방법 | 소요 시간 |
 | --- | --- | --- | --- |
 | 3-1 | 서비스 상태 확인 | `sudo systemctl status backend aiservice` | 30초 |
-| 3-2 | 헬스체크 (BE) | `curl https://도메인/api/health` | 10초 |
-| 3-3 | 헬스체크 (AI) | `curl https://도메인/ai/ping` | 10초 |
-| 3-4 | 프론트 페이지 확인 | 브라우저에서 주요 페이지 접속 | 1분 |
-| 3-5 | 로그 확인 | `journalctl -u backend -f` | 1분 |
-| 3-6 | DB 연결 확인 | API 호출로 데이터 조회 테스트 | 30초 |
+| 3-2 | 프론트 페이지 확인 | 브라우저에서 주요 페이지 접속 | 1분 |
+| 3-3 | 주요 기능 테스트 | 로그인, 물품 등록, 검색 테스트 | 2분 |
+| 3-4 | 로그 확인 | `journalctl -u backend -f` | 1분 |
 
-### **3.4 배포 체크리스트**
+### 
 
-| **단계** | **체크 항목** | **확인** |
+### 3.4 배포 체크리스트
+
+| 단계 | 체크 항목 | 확인 |
 | --- | --- | --- |
 | **사전** | main 브랜치 머지 완료 | ☐ |
 |  | 로컬 빌드 성공 | ☐ |
@@ -412,17 +408,11 @@ docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push 
 |  | 빌드 산출물 준비 (JAR, build/) | ☐ |
 |  | 팀원 배포 공지 완료 | ☐ |
 | **실행** | EC2 SSH 접속 성공 | ☐ |
-|  | 현재 버전 백업 완료 | ☐ |
-|  | DB 백업 완료 | ☐ |
-|  | BE 서비스 중지 | ☐ |
-|  | AI 서비스 중지 | ☐ |
-|  | 파일 업로드 완료 (BE, FE, AI) | ☐ |
-|  | BE 서비스 시작 | ☐ |
-|  | AI 서비스 시작 | ☐ |
-| **사후** | systemctl status 정상 | ☐ |
-|  | /api/health 응답 200 | ☐ |
-|  | /ai/ping 응답 200 | ☐ |
-|  | 프론트 페이지 정상 로딩 | ☐ |
+|  | 배포 파일 업로드 완료 | ☐ |
+|  | deploy.sh 실행 완료 | ☐ |
+|  | 헬스체크 통과 (자동) | ☐ |
+| **사후** | 프론트 페이지 정상 로딩 | ☐ |
+|  | 주요 기능 테스트 통과 | ☐ |
 |  | 에러 로그 없음 확인 | ☐ |
 
 ### **3.5 예상 소요 시간 및 다운타임**
@@ -435,94 +425,292 @@ docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push 
 | **총 소요 시간** | **약 25분** |
 | **다운타임** | **약 3~5분** |
 
-### **3.6 롤백 절차**
+### 3.6 배포 스크립트
 
-배포 후 장애 발생 시 즉시 롤백을 진행합니다.
+배포 과정의 휴먼 에러를 줄이기 위해 스크립트를 작성했습니다.
 
-| **단계** | **작업** | **명령어** |
+| 스크립트 | 용도 | 설명 |
 | --- | --- | --- |
-| 1 | 서비스 중지 | `sudo systemctl stop backend aiservice` |
-| 2 | 백업 파일 복원 | `cp -r /home/ubuntu/app_backup_* /home/ubuntu/app` |
-| 3 | 서비스 시작 | `sudo systemctl start backend aiservice` |
-| 4 | 헬스체크 | `curl https://도메인/api/health` |
+| `deploy.sh` | 배포 실행 | 백업 → 서비스 중지 → 파일 교체 → 서비스 시작 → 헬스체크 |
+| `health_check.sh` | 헬스체크 | Spring Boot 웜업 대기, 반복 체크 (최대 150초) |
+| `rollback.sh` | 롤백 | 백업 버전으로 복원 |
 
-**롤백 소요 시간: 약 2분**
+### deploy.sh
+
+```bash
+#!/bin/bash
+
+# 배포 스크립트 v1.0
+# 사용법: ./deploy.sh
+
+set -e  # 에러 발생 시 스크립트 중단
+
+echo "=========================================="
+echo "🚀 배포 시작: $(date)"
+echo "=========================================="
+
+# 변수 설정
+BACKUP_DATE=$(date +%Y%m%d_%H%M%S)
+APP_DIR="/home/ubuntu"
+WEB_DIR="/var/www/html"
+AI_DIR="/home/ubuntu/ai-server"
+
+# 1. 백업
+echo "[1/7] 📦 현재 버전 백업 중..."
+cp -r $APP_DIR/app.jar $APP_DIR/app_backup_$BACKUP_DATE.jar 2>/dev/null || echo "JAR 백업 스킵 (파일 없음)"
+cp -r $AI_DIR $APP_DIR/ai-server_backup_$BACKUP_DATE 2>/dev/null || echo "AI 서버 백업 스킵"
+
+echo "[2/7] 💾 DB 백업 중..."
+mysqldump -u dev_user -p'password' moa_db > $APP_DIR/db_backup_$BACKUP_DATE.sql
+
+# 2. 서비스 중지
+echo "[3/7] ⏹️ 서비스 중지 중..."
+sudo systemctl stop backend || echo "backend 이미 중지됨"
+sudo systemctl stop aiservice || echo "aiservice 이미 중지됨"
+
+# 3. 파일 배포 (로컬에서 scp로 업로드된 파일 이동)
+echo "[4/7] 📂 파일 배포 중..."
+if [ -f "$APP_DIR/app_new.jar" ]; then
+    mv $APP_DIR/app_new.jar $APP_DIR/app.jar
+    echo "  - Backend JAR 배포 완료"
+fi
+
+if [ -d "$APP_DIR/build_new" ]; then
+    rm -rf $WEB_DIR/*
+    cp -r $APP_DIR/build_new/* $WEB_DIR/
+    rm -rf $APP_DIR/build_new
+    echo "  - Frontend 빌드 배포 완료"
+fi
+
+if [ -d "$APP_DIR/ai-server_new" ]; then
+    rm -rf $AI_DIR
+    mv $APP_DIR/ai-server_new $AI_DIR
+    echo "  - AI 서버 배포 완료"
+fi
+
+# 4. 서비스 시작
+echo "[5/7] ▶️ 서비스 시작 중..."
+sudo systemctl start backend
+sudo systemctl start aiservice
+
+# 5. 헬스체크 (Spring Boot 웜업 대기)
+echo "[6/7] 🏥 헬스체크 중 (Spring Boot 웜업 대기)..."
+./health_check.sh
+
+# 6. 완료
+echo "[7/7] ✅ 배포 완료: $(date)"
+echo "=========================================="
+```
+
+### health_check.sh
+
+Spring Boot는 JVM 기반이므로 서비스 시작 후 **웜업 시간**이 필요합니다. 단순히 `systemctl start` 직후 curl을 한 번만 날리면, 아직 서비스가 준비되지 않아 실패할 수 있습니다.
+
+SpringBoot 워밍업 시간
+
+| 단계 | 소요 시간 | 설명 |
+| --- | --- | --- |
+| JVM 시작 | 5~10초 | 클래스 로딩 |
+| Spring Context 초기화 | 10~30초 | Bean 생성, DI |
+| DB 커넥션 풀 생성 | 5~10초 | 커넥션 확보 |
+| JIT 컴파일 웜업 | 10~30초 | 첫 요청 처리 시 최적화 |
+| **총 웜업 시간** | **30초~1분+** | 환경에 따라 다름 |
+
+따라서 **5초 간격으로 최대 30회(150초) 반복 체크**하여 서비스가 완전히 준비될 때까지 대기합니다.
+
+```bash
+#!/bin/bash
+
+# 헬스체크 스크립트
+# Spring Boot 웜업 시간을 고려하여 반복 체크
+
+set -e
+
+# 설정
+MAX_RETRY=30          # 최대 재시도 횟수
+RETRY_INTERVAL=5      # 재시도 간격 (초)
+BACKEND_URL="http://localhost:8080/api/health"
+AI_URL="http://localhost:5000/ai/ping"
+
+echo "🏥 헬스체크 시작..."
+echo "  - 최대 대기 시간: $((MAX_RETRY * RETRY_INTERVAL))초"
+
+# Backend 헬스체크
+echo ""
+echo "📡 Backend 헬스체크 중..."
+for i in $(seq 1 $MAX_RETRY); do
+    HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" $BACKEND_URL 2>/dev/null || echo "000")
+    
+    if [ "$HTTP_STATUS" = "200" ]; then
+        echo "  ✅ Backend 정상 (시도: $i회, 응답: $HTTP_STATUS)"
+        break
+    else
+        echo "  ⏳ Backend 대기 중... (시도: $i/$MAX_RETRY, 응답: $HTTP_STATUS)"
+        if [ $i -eq $MAX_RETRY ]; then
+            echo "  ❌ Backend 헬스체크 실패!"
+            exit 1
+        fi
+        sleep $RETRY_INTERVAL
+    fi
+done
+
+# AI Server 헬스체크
+echo ""
+echo "🤖 AI Server 헬스체크 중..."
+for i in $(seq 1 $MAX_RETRY); do
+    HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" $AI_URL 2>/dev/null || echo "000")
+    
+    if [ "$HTTP_STATUS" = "200" ]; then
+        echo "  ✅ AI Server 정상 (시도: $i회, 응답: $HTTP_STATUS)"
+        break
+    else
+        echo "  ⏳ AI Server 대기 중... (시도: $i/$MAX_RETRY, 응답: $HTTP_STATUS)"
+        if [ $i -eq $MAX_RETRY ]; then
+            echo "  ❌ AI Server 헬스체크 실패!"
+            exit 1
+        fi
+        sleep $RETRY_INTERVAL
+    fi
+done
+
+# 최종 확인
+echo ""
+echo "=========================================="
+echo "🎉 모든 서비스 헬스체크 통과!"
+echo "=========================================="
+```
+
+### rollback.sh
+
+```bash
+
+# 롤백 스크립트
+# 사용법: ./rollback.sh [백업날짜]
+# 예시: ./rollback.sh 20250107_030000
+
+set -e
+
+BACKUP_DATE=$1
+APP_DIR="/home/ubuntu"
+
+if [ -z "$BACKUP_DATE" ]; then
+    echo "❌ 사용법: ./rollback.sh [백업날짜]"
+    echo "   예시: ./rollback.sh 20250107_030000"
+    echo ""
+    echo "📂 사용 가능한 백업 목록:"
+    ls -la $APP_DIR | grep backup
+    exit 1
+fi
+
+echo "=========================================="
+echo "🔄 롤백 시작: $(date)"
+echo "   백업 버전: $BACKUP_DATE"
+echo "=========================================="
+
+# 1. 서비스 중지
+echo "[1/4] ⏹️ 서비스 중지 중..."
+sudo systemctl stop backend || true
+sudo systemctl stop aiservice || true
+
+# 2. 백업 파일 복원
+echo "[2/4] 📦 백업 파일 복원 중..."
+if [ -f "$APP_DIR/app_backup_$BACKUP_DATE.jar" ]; then
+    cp $APP_DIR/app_backup_$BACKUP_DATE.jar $APP_DIR/app.jar
+    echo "  - Backend JAR 복원 완료"
+else
+    echo "  ⚠️ Backend 백업 파일 없음"
+fi
+
+if [ -d "$APP_DIR/ai-server_backup_$BACKUP_DATE" ]; then
+    rm -rf $APP_DIR/ai-server
+    cp -r $APP_DIR/ai-server_backup_$BACKUP_DATE $APP_DIR/ai-server
+    echo "  - AI 서버 복원 완료"
+else
+    echo "  ⚠️ AI 서버 백업 파일 없음"
+fi
+
+# 3. 서비스 시작
+echo "[3/4] ▶️ 서비스 시작 중..."
+sudo systemctl start backend
+sudo systemctl start aiservice
+
+# 4. 헬스체크
+echo "[4/4] 🏥 헬스체크 중..."
+./health_check.sh
+
+echo "=========================================="
+echo "✅ 롤백 완료: $(date)"
+echo "=========================================="
+```
+
+### 3.7 롤백 절차
+
+배포 후 장애 발생 시 롤백 스크립트를 실행합니다.
+
+```bash
+# 사용 가능한 백업 목록 확인
+ls -la /home/ubuntu | grep backup
+
+# 롤백 실행
+./rollback.sh 20250107_030000
+```
+
+**롤백 소요 시간: 약 2~3분** (헬스체크 포함)
 
 ---
 
-## **4. 한계 분석**
+## 4. 한계 분석
 
-### **4.1 배포 방식의 한계**
+### 4.1 배포 방식의 한계
 
-| **한계** | **설명** | **영향** |
+| 한계 | 설명 | 영향 |
 | --- | --- | --- |
 | **배포 중 서비스 중단** | 서비스 중지 → 파일 교체 → 재시작 과정에서 다운타임 발생 | 3~5분간 사용자 접속 불가 |
-| **휴먼 에러 가능성** | 수작업 명령어 입력 실수, 경로 오류, 설정 누락 | 배포 실패 또는 장애 발생 |
-| **롤백 복잡성** | 수동으로 백업 파일 복원 필요 | 롤백에 추가 시간 소요 |
-| **배포 표준화 미흡** | 담당자에 따라 절차가 달라질 수 있음 | 재현성, 유지보수성 저하 |
+| **휴먼 에러 가능성** | 스크립트로 자동화했으나, 파일 업로드 등 수작업 존재 | 배포 실패 또는 장애 발생 |
+| **롤백 복잡성** | 백업 버전 확인 후 수동 롤백 필요 | 롤백에 추가 시간 소요 |
+| **배포 표준화 미흡** | 스크립트로 개선했으나, CI/CD 대비 제한적 | 재현성, 유지보수성 저하 |
 
-### **4.2 아키텍처의 한계**
+### 4.2 아키텍처의 한계
 
-| **한계** | **설명** | **영향** |
+| 한계 | 설명 | 영향 |
 | --- | --- | --- |
 | **AI 리소스 경합** | 이미지 분석 시 CPU/RAM 급증 | 동시 업로드 시 전체 서버 느려짐 |
 | **단일 장애점 (SPOF)** | 인스턴스 장애 시 전체 서비스 중단 | 복구 전까지 서비스 불가 |
 | **스케일 불가** | 트래픽 급증 시 수평 확장 불가 | 스파이크 트래픽(50명 초과) 시 장애 |
 | **DB 보안 취약** | Public Subnet에 DB 노출 | 보안 사고 위험 |
 
-### **4.3 MVP 단계에서 허용 가능한 이유**
+---
 
-| **한계** | **허용 가능한 이유** |
-| --- | --- |
-| 3~5분 다운타임 | DAU 100명, 심야 배포 시 영향받는 사용자 5명 미만 |
-| 휴먼 에러 | 체크리스트로 보완, 팀 규모 작아 즉시 대응 가능 |
-| 단일 장애점 | MVP 검증 단계, 장애 시 빠른 복구로 대응 |
-| AI 리소스 경합 | 동시 이미지 업로드 빈도 낮음 (예상 일 10건 미만) |
-
-## **5. 향후 개선 방향**
+## 5. 향후 개선 방향
 
 MVP 운영 중 문제가 발생하거나 서비스가 성장하면 다음과 같이 개선할 예정입니다.
 
-### **5.1 단기 개선 (서비스 성장 시)**
+### 5.1 단기 개선 (서비스 성장 시)
 
-| **개선 사항** | **트리거 조건** | **기대 효과** |
+| 개선 사항 | 트리거 조건 | 기대 효과 |
 | --- | --- | --- |
 | **AI 서버 GCP 분리** | AI 리소스 경합으로 장애 발생 시 | 메인 서버 안정성 확보, GCP $300 크레딧 활용 |
 | **DB Private Subnet 이동** | 보안 감사 또는 데이터 증가 시 | 보안 강화, DB 독립 관리 |
 
-**AI 서버 GCP 분리 시 트레이드오프**:
+### 5.2 중장기 개선 (서비스 안정화 후)
 
-| **구분** | **잃는 것** | **얻는 것** |
-| --- | --- | --- |
-| 인프라 복잡도 | 단일 서버 → 멀티 클라우드 관리 필요 | 메인 서버 안정성 확보 |
-| 네트워크 | 외부 API 호출 → 레이턴시 증가 (수백ms) | AI 부하가 메인 서버에 영향 안 줌 |
-| 비용 | GCP 인스턴스 추가 비용 발생 | **GCP $300 크레딧**으로 초기 비용 상쇄 |
-| 장애 격리 | - | AI 장애 시에도 메인 서비스 정상 운영 |
-
-**외부 API 호출 방식의 고려사항**:
-
-| **고려사항** | **대응 방안** |
-| --- | --- |
-| 네트워크 레이턴시 | 이미지 분석은 실시간 필수 기능 아님, 비동기 처리로 UX 영향 최소화 |
-| GCP 장애 시 | AI 자동 입력 실패해도 사용자가 수동 입력 가능 (fallback) |
-| API 호출 실패 | 재시도 로직 + 타임아웃 설정 |
-
-### **5.2 중장기 개선 (서비스 안정화 후)**
-
-| **개선 사항** | **기대 효과** |
+| 개선 사항 | 기대 효과 |
 | --- | --- |
 | **CI/CD 파이프라인 구축** | 휴먼 에러 제거, 배포 자동화 |
-| **무중단 배포 (Blue-Green)** | 다운타임 제로 |
-| **컨테이너화 (Docker)** | 환경 일관성, 배포 재현성 확보 |
+| **무중단 배포**  | 다운타임 제로 |
+| **컨테이너화**  | 환경 일관성 |
 | **3-Tier Architecture** | 보안 강화, 장애 격리 |
 
-## **6. 의사결정 요약**
+---
 
-| **항목** | **선택** | **근거** |
+## 6.요약
+
+| 항목 | 선택 | 근거 |
 | --- | --- | --- |
 | 배포 방식 | Big Bang 수작업 배포 | 2주 내 MVP 출시, 인프라 구축 시간 최소화 |
 | 서버 구성 | 단일 인스턴스 (FE + BE + DB + AI) | 관리 포인트 최소화, 빠른 출시 |
-| 인스턴스 스펙 | t4g.large (2 vCPU, 8GB) | 월 6.9만원, 유저 신뢰 확보와 비용의 균형 |
+| 클라우드 | AWS | 레퍼런스 풍부, 팀 경험, 확장성 |
+| 인스턴스 | t4g.large (ARM, Graviton2) | 월 4만원, x86 대비 20% 비용 절감, ARM 호환성 확보 |
 | 다운타임 허용 | 3~5분 | DAU 100명 규모, 심야 배포로 영향 최소화 |
+| 배포 자동화 | 스크립트 (deploy.sh, health_check.sh) | 휴먼 에러 감소, CI/CD 전 단계 |
 | 향후 개선 | AI 서버 GCP 분리 검토 | 리소스 경합 문제 발생 시 |
-|  |  |  |
