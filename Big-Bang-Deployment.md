@@ -502,7 +502,7 @@ mongo와 mysql 이외에도 사용되는 메모리가 있을 것을 감안하여
 set -e  # 에러 발생 시 스크립트 중단
 
 echo "=========================================="
-echo "🚀 배포 시작: $(date)"
+echo " 배포 시작: $(date)"
 echo "=========================================="
 
 # 변수 설정
@@ -512,20 +512,20 @@ WEB_DIR="/var/www/html"
 AI_DIR="/home/ubuntu/ai-server"
 
 # 1. 백업
-echo "[1/7] 📦 현재 버전 백업 중..."
+echo "[1/7]  현재 버전 백업 중..."
 cp -r $APP_DIR/app.jar $APP_DIR/app_backup_$BACKUP_DATE.jar 2>/dev/null || echo "JAR 백업 스킵 (파일 없음)"
 cp -r $AI_DIR $APP_DIR/ai-server_backup_$BACKUP_DATE 2>/dev/null || echo "AI 서버 백업 스킵"
 
-echo "[2/7] 💾 DB 백업 중..."
+echo "[2/7]  DB 백업 중..."
 mysqldump -u dev_user -p'password' moa_db > $APP_DIR/db_backup_$BACKUP_DATE.sql
 
 # 2. 서비스 중지
-echo "[3/7] ⏹️ 서비스 중지 중..."
+echo "[3/7]  서비스 중지 중..."
 sudo systemctl stop backend || echo "backend 이미 중지됨"
 sudo systemctl stop aiservice || echo "aiservice 이미 중지됨"
 
 # 3. 파일 배포 (로컬에서 scp로 업로드된 파일 이동)
-echo "[4/7] 📂 파일 배포 중..."
+echo "[4/7]  파일 배포 중..."
 if [ -f "$APP_DIR/app_new.jar" ]; then
     mv $APP_DIR/app_new.jar $APP_DIR/app.jar
     echo "  - Backend JAR 배포 완료"
@@ -545,16 +545,16 @@ if [ -d "$APP_DIR/ai-server_new" ]; then
 fi
 
 # 4. 서비스 시작
-echo "[5/7] ▶️ 서비스 시작 중..."
+echo "[5/7]  서비스 시작 중..."
 sudo systemctl start backend
 sudo systemctl start aiservice
 
 # 5. 헬스체크 (Spring Boot 웜업 대기)
-echo "[6/7] 🏥 헬스체크 중 (Spring Boot 웜업 대기)..."
+echo "[6/7]  헬스체크 중 (Spring Boot 웜업 대기)..."
 ./health_check.sh
 
 # 6. 완료
-echo "[7/7] ✅ 배포 완료: $(date)"
+echo "[7/7]  배포 완료: $(date)"
 echo "=========================================="
 ```
 
@@ -588,7 +588,7 @@ RETRY_INTERVAL=5      # 재시도 간격 (초)
 BACKEND_URL="http://localhost:8080/api/health"
 AI_URL="http://localhost:5000/ai/ping"
 
-echo "🏥 헬스체크 시작..."
+echo " 헬스체크 시작..."
 echo "  - 최대 대기 시간: $((MAX_RETRY * RETRY_INTERVAL))초"
 
 # Backend 헬스체크
@@ -598,12 +598,12 @@ for i in $(seq 1 $MAX_RETRY); do
     HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" $BACKEND_URL 2>/dev/null || echo "000")
     
     if [ "$HTTP_STATUS" = "200" ]; then
-        echo "  ✅ Backend 정상 (시도: $i회, 응답: $HTTP_STATUS)"
+        echo "   Backend 정상 (시도: $i회, 응답: $HTTP_STATUS)"
         break
     else
         echo "  ⏳ Backend 대기 중... (시도: $i/$MAX_RETRY, 응답: $HTTP_STATUS)"
         if [ $i -eq $MAX_RETRY ]; then
-            echo "  ❌ Backend 헬스체크 실패!"
+            echo "   Backend 헬스체크 실패!"
             exit 1
         fi
         sleep $RETRY_INTERVAL
@@ -617,12 +617,12 @@ for i in $(seq 1 $MAX_RETRY); do
     HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" $AI_URL 2>/dev/null || echo "000")
     
     if [ "$HTTP_STATUS" = "200" ]; then
-        echo "  ✅ AI Server 정상 (시도: $i회, 응답: $HTTP_STATUS)"
+        echo "   AI Server 정상 (시도: $i회, 응답: $HTTP_STATUS)"
         break
     else
-        echo "  ⏳ AI Server 대기 중... (시도: $i/$MAX_RETRY, 응답: $HTTP_STATUS)"
+        echo "   AI Server 대기 중... (시도: $i/$MAX_RETRY, 응답: $HTTP_STATUS)"
         if [ $i -eq $MAX_RETRY ]; then
-            echo "  ❌ AI Server 헬스체크 실패!"
+            echo "   AI Server 헬스체크 실패!"
             exit 1
         fi
         sleep $RETRY_INTERVAL
@@ -632,7 +632,7 @@ done
 # 최종 확인
 echo ""
 echo "=========================================="
-echo "🎉 모든 서비스 헬스체크 통과!"
+echo " 모든 서비스 헬스체크 통과!"
 echo "=========================================="
 ```
 
@@ -650,7 +650,7 @@ BACKUP_DATE=$1
 APP_DIR="/home/ubuntu"
 
 if [ -z "$BACKUP_DATE" ]; then
-    echo "❌ 사용법: ./rollback.sh [백업날짜]"
+    echo " 사용법: ./rollback.sh [백업날짜]"
     echo "   예시: ./rollback.sh 20250107_030000"
     echo ""
     echo "📂 사용 가능한 백업 목록:"
@@ -659,22 +659,22 @@ if [ -z "$BACKUP_DATE" ]; then
 fi
 
 echo "=========================================="
-echo "🔄 롤백 시작: $(date)"
+echo " 롤백 시작: $(date)"
 echo "   백업 버전: $BACKUP_DATE"
 echo "=========================================="
 
 # 1. 서비스 중지
-echo "[1/4] ⏹️ 서비스 중지 중..."
+echo "[1/4]  서비스 중지 중..."
 sudo systemctl stop backend || true
 sudo systemctl stop aiservice || true
 
 # 2. 백업 파일 복원
-echo "[2/4] 📦 백업 파일 복원 중..."
+echo "[2/4]  백업 파일 복원 중..."
 if [ -f "$APP_DIR/app_backup_$BACKUP_DATE.jar" ]; then
     cp $APP_DIR/app_backup_$BACKUP_DATE.jar $APP_DIR/app.jar
     echo "  - Backend JAR 복원 완료"
 else
-    echo "  ⚠️ Backend 백업 파일 없음"
+    echo "   Backend 백업 파일 없음"
 fi
 
 if [ -d "$APP_DIR/ai-server_backup_$BACKUP_DATE" ]; then
@@ -682,7 +682,7 @@ if [ -d "$APP_DIR/ai-server_backup_$BACKUP_DATE" ]; then
     cp -r $APP_DIR/ai-server_backup_$BACKUP_DATE $APP_DIR/ai-server
     echo "  - AI 서버 복원 완료"
 else
-    echo "  ⚠️ AI 서버 백업 파일 없음"
+    echo "   AI 서버 백업 파일 없음"
 fi
 
 # 3. 서비스 시작
@@ -691,11 +691,11 @@ sudo systemctl start backend
 sudo systemctl start aiservice
 
 # 4. 헬스체크
-echo "[4/4] 🏥 헬스체크 중..."
+echo "[4/4]  헬스체크 중..."
 ./health_check.sh
 
 echo "=========================================="
-echo "✅ 롤백 완료: $(date)"
+echo " 롤백 완료: $(date)"
 echo "=========================================="
 ```
 
