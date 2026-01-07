@@ -127,8 +127,7 @@ MVP를 빠르게 출시해야 하는 스타트업 입장에서 인프라를 과�
 | **GCP** | e2-medium | 2 | 4GB | Intel/AMD | $0.04298286 | ~$31 (44,800원) |
 | NCP(1세대) | c2-g2-h50 | 2 | 4GB | Intel | 96원 | 69,000원 |
 | NCP(2세대) | Standard-g1 | 2 | 4GB | Intel | 96 원 | 69,000 원 |
-| NCP(3세대) | c2-g3
-c2-g3a | 2 | 4GB | Intel/AMD | 110 원 | 78,740 원 |
+| NCP(3세대) | c2-g3, c2-g3a | 2 | 4GB | Intel/AMD | 110 원 | 78,740 원 |
 | **Azure** | B2ls v2 | 2 | 4GB | Intel Xeon | **$0.0478** | ~$34(49,200원) |
 
 ---
