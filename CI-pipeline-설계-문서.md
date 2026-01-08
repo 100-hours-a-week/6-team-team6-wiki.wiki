@@ -251,14 +251,27 @@ GitHub Dependabot은 CI 파이프라인과 독립적으로 실행되어 빌드 �
 - 월간 합계: 약 880분/월 (주 5일 기준)
     - 결론: 무료 제공량 2,000분 대비 약 44% 사용
 
-### 추가로 사용한 action 시간 최적화 전략
 
-1. 불필요하게 **.md 등, 영향이 없는 파일 push 시, action이 실행되지 않도록 설정하였다.
-2. actions/cache@v4 를 통해 캐싱하여 앞서 빌드한 jar를 불필요하게 재 빌드하지 않도록 하였다.
+### action 최적화 전략
+
+- 불필요한 트리거 방지
+문서나 설정 파일(.md, .gitignore 등) 수정 시에는 파이프라인 안 돌게 paths-ignore 설정
+- 의존성 캐싱 최적화
+setup-java에 cache: 'gradle' 옵션 추가해서 JDK 설치랑 캐싱 한 번에 처리함. 레거시 방식인 actions/cache 별도 단계 제거하고 속도 개선
+- Fail Fast 적용
+무거운 빌드 돌리기 전에 린트 체크 먼저 수행해서 스타일 오류 나면 리소스 안 쓰고 바로 종료되게 설정
+- Job 병렬 실행
+통합 테스트랑 소나큐브 분석은 서로 의존성 없어서 별도 Job으로 분리해 동시에 돌아가게 변경
+- 빌드/테스트 단계 분리
+build -x test랑 test 명령어로 단계 나눠서 컴파일 에러인지 테스트 실패인지 로그 안 까봐도 UI에서 바로 식별 가능하게 함
+- 아티팩트 저장 효율화
+테스트 리포트는 실패했을 때만 저장해서 스토리지 낭비 방지
+- Build Once 전략
+빌드된 jar 파일을 아티팩트로 업로드해서 이후 CD나 도커 빌드 단계에서 재컴파일 없이 쓰도록 준비
 
 ### CI.yml
-```yaml
-# Backend CI Pipeline for millions project
+```sql
+# Backend CI Pipeline
 # Private Repository 기준, 브랜치별 차등 파이프라인
 
 name: Backend CI
@@ -293,22 +306,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@v4
+      - name: Setup JDK ${{ env.JAVA_VERSION }} & Cache
+        uses: actions/setup-java@v4 # 캐싱 확인 후 캐시키도 가져옴
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: 'temurin'
-
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: ${{ runner.os }}-gradle-
-
-      - name: Build
+          cache: 'gradle' # 캐싱 (7일간 캐싱 가능하고 사용시 다시 카운트다운, 10GB까지)
+          
+      - name: Lint Analysis # 린트 체크해서 early fail
+        run: ./gradlew checkstyleMain --no-daemon
+        
+      - name: Build # 빌드와 테스트 분리하여 실패지점 확인
         run: ./gradlew build -x test --no-daemon
 
       - name: Unit Test
@@ -316,7 +324,7 @@ jobs:
 
       - name: Upload Test Results
         uses: actions/upload-artifact@v4
-        if: always()
+        if: failure() # fail시에 아티펙트에 저장해서 다운할 수 있게 함
         with:
           name: test-results
           path: build/reports/tests/
@@ -341,26 +349,25 @@ jobs:
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: 'temurin'
-
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: ${{ runner.os }}-gradle-
+          cache: 'gradle'
 
       - name: Run Integration Tests
         run: ./gradlew integrationTest --no-daemon
 
       - name: Upload Integration Test Results
         uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
         with:
           name: integration-test-results
           path: build/reports/tests/integrationTest/
           retention-days: 7
+          
+      - name: Upload Build Artifact # 아티펙트로 구워서 다음 job들에게 전달 (CD에게 전달)
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-artifact
+          path: build/libs/*.jar  # 빌드된 jar 파일 경로
+          retention-days: 1       # 하루만 보관하면 됨
 
   # ===========================================
   # main 브랜치 전용: SonarCloud 분석
@@ -383,15 +390,7 @@ jobs:
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: 'temurin'
-
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: ${{ runner.os }}-gradle-
+          cache: 'gradle'
 
       - name: Cache SonarCloud
         uses: actions/cache@v4
@@ -406,36 +405,10 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
           ./gradlew sonar \
-            -Dsonar.projectKey=${{ github.repository_owner }}_millions \
+            -Dsonar.projectKey=${{ github.repository_owner }}_billage \
             -Dsonar.organization=${{ github.repository_owner }} \
             -Dsonar.host.url=https://sonarcloud.io \
             --no-daemon
-
-  # ===========================================
-  # develop 브랜치 전용: Docker Build
-  # 예상 소요: ~2분
-  # ===========================================
-  docker-build:
-    name: Docker Build
-    runs-on: ubuntu-latest
-    needs: build-and-test
-    if: github.ref == 'refs/heads/develop' || (github.event_name == 'pull_request' && github.base_ref == 'develop')
-    
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build Docker Image
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          push: false
-          tags: millions-backend:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
   # ===========================================
   # 실패 알림: Discord
@@ -443,7 +416,7 @@ jobs:
   notify-failure:
     name: Discord Notification
     runs-on: ubuntu-latest
-    needs: [build-and-test, integration-test, sonarcloud, docker-build]
+    needs: [build-and-test, integration-test, sonarcloud]
     if: failure()
     
     steps:
@@ -460,3 +433,6 @@ jobs:
             **Author:** ${{ github.actor }}
           color: 0xff0000
 ```
+
+
+<img width="1614" height="1976" alt="image" src="https://github.com/user-attachments/assets/32ff1bee-b415-4ec3-9b69-90d262ed88db" />
