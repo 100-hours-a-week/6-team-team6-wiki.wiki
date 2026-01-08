@@ -255,75 +255,69 @@ docker buildx build --platform linux/amd64,linux/arm64 -t myimage:latest --push 
 | **합계** | 약 2GB |  |  |  |
 
 
+### 빌리지의 예상 리소스 사용량과, T4g.medium 에서의 수용량
 
+예상 리소스 사용량 : 
 
-**사용하는 메모리 계산**
+- 메모리 : 1명당 1.5MB
+- cpu : 1명당 0.32%
 
-mongo와 mysql 이외에도 사용되는 메모리가 있을 것을 감안하여, 평균 동시 접속자 1명당 75MB를 사용할 것으로 산정하겠다.
+t4g.medium의 동시접속자 수용량 : 200명
 
+실험결과 동시접속자 1명 당 1.3MB 사용할 것으로 계산되었다.
 
-현재 트래픽 받기 전을 기준으로 했을 때, 기본 메모리 사용량이 2GB 수준이다.
+spring와 mysql 이외에도 사용되는 메모리가 있을 것을 감안하여, 평균 동시 접속자 1명당 1.5MB를 사용할 것으로 산정하겠다.
 
-안정적인 서비스를 위한 메모리 목표 사용량을 80% 이하로 기준하고 비교한 결과,
+cpu의 경우, 실험에서는 약 200명까지는 100ms이내로 받아낼 수 있었다. 이는 우리의  동시접속자 피크트래픽 목표인 50명을 한참 넘긴 수치였기 때문에 충분한 결과값을 얻을 수 있있다.
 
-4GB : 
-
-- 동시접속자 8-10명 예상
-
-8GB :
-
-- 동시접속자 50명 정도 까지는 안정적으로 수용할 수 있을 것으로 추정된다.
 
 <details>
 <summary>서버 메모리 부하 테스트 및 수용량 실험</summary>
 <br>
 
 ### 1. 실험 환경
-* 서버 스펙: RAM 4GB
-* 초기 메모리 총 사용량: 약 2GB (트래픽 유입 전)
-  * MySQL: 476MB (Buffer Pool 128MB 포함 / 순수 오버헤드 약 350MB)
-  * WAS: 709MB
-  * 기타: MongoDB(100MB+), Tomcat Thread(10MB), OS 기본 점유 등 포함
+* 서버 스펙: RAM 4GB, 2 CPU
+* 초기 메모리 총 사용량: 약 1.2GB (운영체제 제외, 트래픽 유입 전)
+  * MySQL: 444MB (Buffer Pool 128MB 포함 / 순수 오버헤드 약 350MB)
+  * WAS: 566MB
+  * MongoDB: 109MB
 
-<img width="562" height="542" alt="image" src="https://github.com/user-attachments/assets/4f7ed570-30ec-4f13-b4ba-b914f0922542" />
+<img width="1540" height="774" alt="image" src="https://github.com/user-attachments/assets/18708f92-6d8c-4afc-8780-cd9c0cac4949" />
 
 
-### 2. 부하 테스트 결과 (VUs 10 기준)
+
+### 2. 부하 테스트 결과 (VUs 200 → 500 기준)
 | 시나리오 | 대상 | 피크 메모리 (Peak) | 메모리 상승폭 (Delta) |
 | :--- | :--- | :--- | :--- |
-| 개인프로젝트 읽기쓰기 | MySQL | ~900 MB | + 0.55 GB |
-| 개인프로젝트 읽기쓰기 | WAS | ~900 MB | + 0.20 GB |
+| 조회/쓰기/읽기 혼합 | MySQL | 445 MB | +1 MB |
+| 조회/쓰기/읽기 혼합 | MongoDB | 152 MB | +43 MB |
+| 조회/쓰기/읽기 혼합 | WAS | 652 MB | +86 MB |
 
-<img width="384" height="472" alt="image" src="https://github.com/user-attachments/assets/f089cb48-3a32-4ba8-8443-7bcfb8e93563" />
+| 대상 | CPU 사용량 (Peak) |
+| :--- | :--- |
+| MySQL | 7% |
+| MongoDB | 86% |
+| WAS | 60.5% |
+
+<img width="1606" height="770" alt="image" src="https://github.com/user-attachments/assets/4a96c6af-32c9-4cca-9620-86b833221558" />
+<img width="1752" height="802" alt="image" src="https://github.com/user-attachments/assets/40deef1a-5e8d-4b66-82d2-bea153c41f58" />
+<img width="3228" height="1108" alt="image" src="https://github.com/user-attachments/assets/dea1a627-85f3-4455-9e68-b1b839ac01a2" />
+
 
 
 ### 3. 수용량 산정
-① 사용자 당 리소스 비용 산정
-* MySQL/WAS 상승분을 1인당 75MB로 산정.
+① 응답 시간 기준 분석
+* VUs 200: 약 100ms 수준의 안정적인 응답 (CPU 사용량 90% 도달)
+* VUs 500: 응답 시간 최대 2.5초 (CPU 사용량 160% 도달)
 
-② 최대 수용 동시 접속자 수 (Concurrent Users)
-* 목표 안정성 기준: 전체 메모리의 75% (Socket 연결 및 스파이크 대비 여유분 확보)
-* 산식: (전체 8GB × 0.75 - 초기 2GB) ÷ 1인당 75MB
-* 결론:
-  > 안정적인 서비스를 위해 동시 접속자 약 50명 수용 가능할 것으로 추정
+② 병목 지점 분석
+* 메모리: 총 130MB 상승으로 비교적 안정적
+* CPU: MongoDB(86%)가 주요 병목 지점으로 확인
 
-[[보통 jvm은 메모리의 70프로정도 잡으라는 글](https://techdocs.broadcom.com/us/en/ca-enterprise-software/it-operations-management/capacity-management/2-9-2/installing/capacity-command-center/post-installation-tasks/increase-jvm-heap-size.html)](https://techdocs.broadcom.com/us/en/ca-enterprise-software/it-operations-management/capacity-management/2-9-2/installing/capacity-command-center/post-installation-tasks/increase-jvm-heap-size.html)
+③ 결론:
+  > 현재 서버 환경에서 안정적인 서비스를 위해 동시 접속자 약 200명 수용 가능할 것으로 추정 (CPU 기준)
 
 </details>
-
-
-**인스턴스 비교**:
-
-| 인스턴스 | vCPU | RAM | 월 비용 |
-| --- | --- | --- | --- |
-| t4g.medium | 2 | 4GB | 34,000 |
-| **t4g.large** | **2** | 8GB | 69,000 |
-
-**선택: t4g.large (2 vCPU, 8GB RAM)** 
-
-- 월 비용 약 6.9만원으로 스타트업 예산에 적합
-- 동시접속 50명 + 모든 컴포넌트 운영 가능
-- 약 2.5GB 여유 공간으로 예상치 못한 부하 대응
 
 ### **1.8 아키텍처 선택 근거**
 
