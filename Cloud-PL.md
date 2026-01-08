@@ -2,8 +2,8 @@
 <html><head></head><body><h1>3차 PL 미팅 피드백 반영 현황</h1>
 <blockquote>
 <p><strong>팀명:</strong>퀸텟<br>
-<strong>작성일:</strong> 2025.01.07<br>
-<strong>미팅 목적:</strong> 4회차 PL 미팅</p>
+<strong>작성일:</strong> 2025.01.08<br>
+<strong>미팅 목적:</strong> 5회차 PL 미팅</p>
 </blockquote>
 <hr>
 <h2>전체 진행 현황 요약</h2>
@@ -79,5 +79,5 @@ CI 설계 | 9 | 5 | 4 | 56%
 
 ---
 
-*마지막 업데이트: 2025.01.07*
+*마지막 업데이트: 2025.01.08*
 ---
