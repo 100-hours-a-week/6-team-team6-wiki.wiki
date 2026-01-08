@@ -4,4 +4,5 @@
 # 단계별 인프라 설계
 
 - [빅뱅배포 수작업 설계](Big-Bang-Deployment)
-- [CI-설계전략](CI-pipeline-설계-문서)
+- [CI 파이프라인 설계](CI-pipeline-설계-문서)
+- [CD 파이프라인 설계](CD-pipeline-설계-문서)
