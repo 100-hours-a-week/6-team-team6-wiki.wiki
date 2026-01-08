@@ -133,6 +133,7 @@
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
 |--|--|--|--|
 |post|id|일대다|ON DELETE CASCADE|
+|chatroom|id|일대다|ON DELETE CASCADE|
 
 </details>
 
@@ -218,6 +219,10 @@
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
 |--|--|--|--|
 |post-image|id|일대다|ON DELETE CASCADE|
+|chatroom|id|일대다|ON DELETE CASCADE|
+
+* 대여 관련 도메인을 엔티티로 따로 뺴도 되지 않냐? 
+  * 그 부분도 고려를 했지만 현재는 대여 관련된 정책이 작고 당장은 변화가 없을 것으로 생각해 일단은 post에서 담당하는 것으로 결정
 
 </details>
 
@@ -235,13 +240,27 @@
 ### 필드 정의
 |필드 이름|데이터 타입|길이|null 여부|기본값|설명|
 |-------|--------|---|--------|----|---|
+|id|bigint| | NOT NULL | | PK, auto-increase|
+|post_id|bigint| | NOT NULL | FK, post의 id 값|
+|image_url|varchar|250|NOT NULL | | 이미지의 url 값|
+|sort_order|tinyint| | NOT NULL | | 이미지의 순서를 정렬하기 위한 숫자 값|
+|created_at|datetime| | NOT NULL | | 이미지 생성 시각|
+|updated_at|datetime| | NOT NULL | | 이미지 수정 시각|
+|deleted_at|datetime| | NULL | null | 이미시 삭제 시각|
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|pk-post_image_id|PK|id|기본 키|
+|fk-post_id|FK|post_id|외래 키|
+
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
 |-|-|
+|idx-post_id-sort_order-deleted_at| (post_id, sort_order, deleted_at) | 이미지는 게시글 기준으로 조회되고 순서대로 조회되어야해서 post_id와 sort_order를 복합인덱스로 두었음. 그러면서 삭제된 값은 레인지 조회에서 삭제시키기 위해 deleted_at도 인덱스 값으로 넣음|
+
+* null 값에 대한 인덱스도 유효하지 되는지 확인해봐야함.
+* (post_id, sort_order)로 인덱스를 만들고 쿼리 조건에서 where deleted_at is NULL 의 방법과 비교 필요
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
@@ -262,17 +281,31 @@
 ### 필드 정의
 |필드 이름|데이터 타입|길이|null 여부|기본값|설명|
 |-------|--------|---|--------|----|---|
+|id|bigint| | NOT NULL | | PK, auto-increase|
+|post_id|bigint| | NOT NULL | | FK, post의 id 값|
+|buyer_id|bigint| | NOT NULL | | FK, membership의 id 값|
+|last_message_id|bigint|NULL|null|해당 채팅방에서 이루어진 마지막 채팅의 id 값|
+|seller_last_read_message_id|bigint|NULL|null|판매자가 마지막으로 읽은 채팅의 id 값|
+|seller_last_read_at|datetime|NULL|null|판매자가 마지막으로 채팅을 읽은 시각|
+|buyer_last_read_message_id|bigint|NULL|null|구매자가 마지막으로 읽은 채팅의 id 값|
+|buyer_last_at|datetime|NULL|null|구매자가 마지막으로 채팅을 읽은 시각|
+|status|varchar|10|NOT NULL|'ACTIVE'|'ACTIVE'와 'FROZEN' 중 필수 선택,  'ACTIVE'는 읽기 쓰기 모두 가능, 'FROZEN'은 읽기만 가능|
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|pk-chatroom_id|PK|id|기본 키|
+|fk-post_id|FK|post_id|외래 키|
+|fk-buyer_id|FK|buyer_id|외래 키|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
 |-|-|
+|idx-buyer_id-last_message_id-post_id | (buyer_id, last_message_id, post_id) | 아래에 설명 첨부 |
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
 |--|--|--|--|
+|chat_message|id|일대다|ON DELETE CASCADE|
 
 chatroom에 group_id를 FK로 넣을 필요 없는 이유
 1. 채팅방을 조회할 때 post.title과 image를 사용함. 이를 위해 어차피 post를 조회하기 때문에 post가 들고 있는 group을 join하는 건 큰 부담이 아님
@@ -281,13 +314,14 @@ chatroom에 group_id를 FK로 넣을 필요 없는 이유
 사용자 기준 채팅방 조회 api가 있음에도 chatroom에서 user_id를 가지지 않아도 되는 이유
 1. user 로 membership을 찾는게 많다보니 membership.user_id에 인덱스를 건 상태 -> membership.user_id = :userId 의 조건을 찾는건 부담 없음.
 
-chatroom에 (seller_id, last_message_id, post_id)와 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
-1. 채팅방 목록 조회는 (seller_id = :membership) or (buyer_id = :membership) 이어서, seller_id 와 buyer_id가 복합인덱스의 첫번째 값으로 옴
+chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
+1. 채팅방 목록 조회는 (seller_id = :membership) or (buyer_id = :membership) 이어서, buyer_id가 복합인덱스의 첫번째 값으로 옴
 2. 두 번째 인덱스 요소가 last_message_id인 이유는 chatroom의 목록은 최근 메시지의 순으로 정렬됨. message_id는 ULID로 시간 순 정렬이 되는 값임.
 3. 채팅은 쓰기 작업이 많은 기능임. -> last_message_id가 자주 변할텐데 괜찮냐? -> 변경이 되어도 레코드는 1 row만 변경됨. 인덱스 Update가 크지 않음.
   사실 예상은 이렇게 했지만 실제 성능 테스트를 통해 정확한 지표를 봐야 확고한 판단이 될 것 같음.
 4. post_id를 3번째 인덱스 값으로 가지는 이유는 post 기준 채팅방 조회 api에서도 기본적으로 본인의 채팅을 조회하는 것이 베이스임. 또한 정렬 기준도 동일함 -> 여기다가 마지막 인덱스 요소로 post_id를 넣게 되면 모든 채팅방 목록 조회 api에서 하나의 인덱스로 조회가 가능하여 이점이 큼.
 
+* 추가 고려해야 할 부분: seller_id는 인덱스가 없다보니 본인이 seller인 채팅방 조회에서는 어떻게 처리되는가? post -> membership 인덱스 가지고 membership -> user 인덱스를 가진다면 이 엔티티에서 seller_id를 갖는 비정규화를 굳이 안해도 될만큼 충분한 성능이 나오는가에 대한 확인 필요
 
 </details>
 
@@ -304,13 +338,21 @@ chatroom에 (seller_id, last_message_id, post_id)와 (buyer_id, last_message_id,
 ### 필드 정의
 |필드 이름|데이터 타입|길이|null 여부|기본값|설명|
 |-------|--------|---|--------|----|---|
+|id|bigint| | NOT NULL | | PK, ULID, 채팅은 시간 순 정렬이 필요해서 정렬 기준을 위해 정렬이 가능한 id값인 ULID 사용|
+|sender_id|bigint| | NOT NULL | |채팅방의 판매자와 구매자 중 어느 사용자가 보냈는지 파악하기 위한 값|
+|chatroom_id|bigint| | NOT NULL | | FK, chatroom의 id 값|
+|content|varchar|500|NOT NULL | |메시지의 내용|
+|created_at|datetime| | NOT NULL | | 메시지 보낸 시각|
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|pk-id|PK|id|기본 키|
+|unique-created_at-id|UNIQUE|(created_at, id)|유니크 값|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
 |-|-|
+|idx-chatroom_id-created_at-id|(chatroom_id, created_at, id)|한 채팅방의 채팅 내역을 시간 순으로 정렬하기 위함. 다만 고려할 건 created_at과 id 중 무엇을 우선되는 인덱스로 사용할 것인지에 대한 고민 필요
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
@@ -332,6 +374,10 @@ chatroom에 (seller_id, last_message_id, post_id)와 (buyer_id, last_message_id,
 ### 필드 정의
 |필드 이름|데이터 타입|길이|null 여부|기본값|설명|
 |-------|--------|---|--------|----|---|
+|id|bigint| | NOT NULL | PK, auto-increase|
+|membership_id|bigint| | NOT NULL | FK, membership의 id 값, 키워드 등록할 그룹원 정보|
+|keyword|varchar|30|NOT NULL| | 등록한 키워드 값|
+|deleted_at|datetime| | NULL | null | 삭제 시각|
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
