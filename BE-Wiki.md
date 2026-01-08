@@ -84,7 +84,7 @@
 |membership|id|일대다|ON DELETE CASCADE|
 |invitation|id|일대일|ON DELETE CASCADE|
 
-</details>
+
 
 * group이 member_count를 들고 있는 이유 : 그룹에 속한 '인원 수'에 대한 책임은 그룹에게 있다고 판단
   * 그룹 엔티티는 그룹에 대한 정합성 검증 책임을 가짐 -> 그룹의 인원 수 검증 또한 그룹이 해야 함.
@@ -92,6 +92,7 @@
   * 강한 일관성을 가져야함 -> 락을 통해 동시성 제어가 필요 -> 가입과 탈퇴는 요청 빈도가 높지 않을 것으로 판단 -> 낙관적 락을 통해 동시성 제어
 * 현재 정책에는 없지만 추후 추가 기능에서 '그룹원'을 조회해야한다면? : 어느 그룹에 누가 속해있는지에 대한 판단은 membership에게 있음 -> group이 member list를 들고 있을 필요 없음
 
+</details>
 ---
 
 <details>
@@ -134,10 +135,11 @@
 |--|--|--|--|
 |post|id|일대다|ON DELETE CASCADE|
 |chatroom|id|일대다|ON DELETE CASCADE|
+|keyword_subscription|id|일대다| ON DELETE CASCADE|
 
 </details>
 
-* 
+
 ---
 
 <details>
@@ -381,10 +383,14 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|pk-keyword_subscription_id|PK|id|기본 키|
+|fk-membership_id|FK|membership_id|외래 키|
+|unique-keyword|UNIQUE|keyword|유니크 키|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
 |-|-|
+|idx-membership_id|membership_id|그룹원 별로 등록한 키워드를 조회할 때 필요|
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
@@ -405,6 +411,17 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 ### 필드 정의
 |필드 이름|데이터 타입|길이|null 여부|기본값|설명|
 |-------|--------|---|--------|----|---|
+|id|bigint | | NOT NULL | PK, auto-increase|
+|user_id|bigint| | NOT NULL | FK, user의 id 값, 어느 사용자에게 알림이 갔는지 알기위한 필드|
+|post_id|bigint| | NOT NULL | FK, post의 id 값, 게시글 등록 알림에서 어떤 게시글인지|
+|chatroom_id|bigint| | NOT NULL | FK, chatroom의 id 값, 채팅 시작 알림에서 어떤 채팅방인지|
+|type|varchar|10| | NOT NULL | | 채팅방 생성 알림이라면 'CHATROOM', 키워드 알림이라면 'KEYWORD'|
+|group_name|varchar|30| NOT NULL | | 그룹 이름의 스냅샷|
+|title|varchar|50|NOT NULL | |'[키워드] 물품 등록' 혹은 채팅 상대의 닉네임을 저장|
+|description|varchar|50|NOT NULL | | post의 제목 스냅샷 혹은 '새로운 채팅이 시작되었습니다.' 값 저장|
+|image_url_snapshot|varchar(500)|NULL|null| 키워드라면 물품의 첫 이미지 url 스냅샷, 채팅이라면 Null|
+|created_at|datetime| | NOT NULL | | 알림 생성 시각|
+|deleted_at|datetime| | NULL | null | 알림 삭제 시각|
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
