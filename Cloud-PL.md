@@ -1,9 +1,9 @@
 
-<html><head></head><body><h1>3차 PL 미팅 피드백 반영 현황</h1>
+<html><head></head><body><h1>6차 PL 미팅 피드백 반영 현황</h1>
 <blockquote>
 <p><strong>팀명:</strong>퀸텟<br>
 <strong>작성일:</strong> 2025.01.08<br>
-<strong>미팅 목적:</strong> 5회차 PL 미팅</p>
+<strong>미팅 목적:</strong> 6회차 PL 미팅</p>
 </blockquote>
 <hr>
 <h2>전체 진행 현황 요약</h2>
