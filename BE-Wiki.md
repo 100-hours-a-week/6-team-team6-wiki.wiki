@@ -211,11 +211,13 @@
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
 |-|-|
-|idx-seller_id| seller_id| 게시
+
+인덱스 미정 
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
 |--|--|--|--|
+|post-image|id|일대다|ON DELETE CASCADE|
 
 </details>
 
