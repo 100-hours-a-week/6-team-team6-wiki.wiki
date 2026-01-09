@@ -429,6 +429,7 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|--|--|--|--|
 |pk-notificiation_id|PK|id|기본 키|
 |fk-user_id|FK|user_id|외래 키|
 |fk-post_id|FK|post_id|외래 키|
