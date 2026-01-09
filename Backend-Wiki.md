@@ -47,6 +47,7 @@
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
 |--|--|
+|idx-login_id|login_id|로그인 시 로그인 아이디로 사용자의 정보를 조회함|
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
@@ -81,6 +82,7 @@
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
 |--|--|
+|idx-name-id|(name, id)|그룹을 조회할 때 이름의 사전식 정렬 기준으로 조회함|
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
@@ -117,8 +119,7 @@
 |user_id|bigint| | NOT NULL | | FK, user 테이블의 id |
 |group_id|bigint| | NOT NULL | |FK, group 테이블의 id |
 |nickname|varchar|20|NOT NULL| | 그룹에서 사용하는 닉네임 |
-|is_active|boolean| | NOT NULL | true | 그룹에서 탈퇴했는지에 대한 여부 필드|
-|deactive_at|datetime| | NULL | null | 그룹에서 탈퇴한 시각 |
+|left_at|datetime| | NULL | null | 그룹에서 탈퇴한 시각 |
 |created_at|datetime| | NOT NULL | | 그룹 가입 시각 |
 |updated_at|datetime| | NOT NULL | | 프로필 업데이트 시각 |
 
@@ -128,13 +129,17 @@
 |pk-membership_id|PK|id|기본 키|
 |fk-user_id|FK|user_id|외래 키|
 |fk-group_id|FK|group_id|외래 키|
+|unique-group_id-user_id-left_at|UNIQUE|(group_id, user_id, left_at)|유니크 값|
 
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|---|--|
+|---|--|--|
+|idx-user_id-group_id-left_at|(user_id, group_id, left_at) | 아래에 첨부|
 
--> 미정 / user_id, group_id, is_active 를 복합 인덱스로 생성. 순서에 대해서 사용되는 요청들을 보고 판단해야함
+인덱스 순서 이유 
+* 멤버십은 대부분 그룹에 사용자가 속해있냐를 확인함 -> where 조건으로 group_id = :group and user_id = :user 임 -> 동등한 조건 레벨이기에 순서는 크게 상관 없다라고 판단
+* left_at이 들어간 이유: 서비스 정책 상 같은 사용자가 같은 그룹에 재가입이 허용됨 -> 그러나 재가입을 해도 다른 그룹원으로 식별됨(한 사용자는 동일한 그룹에 대해 유일하게 소속될 수 있음) -> 이 때문에 (group_id, user_id)가 UNIQUE가 아님 -> 현재 활성화된 멤버십을 식별하기 위해 조건으로 left_at이 null인 조건을 찾아야함. 이 조건이 쿼리에 포함되기에 left_at도 인덱스 요소로 추가
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
