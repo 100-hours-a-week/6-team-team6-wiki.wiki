@@ -421,7 +421,7 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 |chatroom_id|bigint| | NOT NULL | FK, chatroom의 id 값, 채팅 시작 알림에서 어떤 채팅방인지|
 |type|varchar|10| | NOT NULL | | 채팅방 생성 알림이라면 'CHATROOM', 키워드 알림이라면 'KEYWORD'|
 |group_name|varchar|30| NOT NULL | | 그룹 이름의 스냅샷|
-|title|varchar|50|NOT NULL | |'[키워드] 물품 등록' 혹은 채팅 상대의 닉네임을 저장|
+|title|varchar|50|NOT NULL | |'[키워드] 물품 등록' 혹은 채팅 상대의 닉네임 스냅샷을 저장|
 |description|varchar|50|NOT NULL | | post의 제목 스냅샷 혹은 '새로운 채팅이 시작되었습니다.' 값 저장|
 |image_url_snapshot|varchar(500)|NULL|null| 키워드라면 물품의 첫 이미지 url 스냅샷, 채팅이라면 Null|
 |created_at|datetime| | NOT NULL | | 알림 생성 시각|
@@ -429,6 +429,10 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|pk-notificiation_id|PK|id|기본 키|
+|fk-user_id|FK|user_id|외래 키|
+|fk-post_id|FK|post_id|외래 키|
+|fk-chatrom_id|FK|chatroom_id|외래 키|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
@@ -437,6 +441,10 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
 |--|--|--|--|
+
+* 속성들을 스냅샷 형태로 저장하는 이유
+  * 타입에 따라 들어가야 하는 내용이 변하다 보니 유연하게 대응하기 위함
+  * 알림이란 건 한 시점에서 발생한 이벤트에 대해 사용자에게 알리는 것이라고 생각 -> 게시글의 제목이 이후에 변경되어도 알림에는 알림이 발생한 첫 상황을 전달해주는게 맞다라고 판단 -> post를 참조해서 해당 값들을 가져오는 것보다 이벤트가 발생한 시점의 필요한 속성들을 notification 엔티티에 스냅샷 형태로 저장하기로 결정
 
 </details>
 
