@@ -46,7 +46,7 @@
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|--|--|
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
@@ -75,11 +75,12 @@
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|--|--|--|--|
 |pk-group|Primary Key| id | 기본 키|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|--|--|
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
@@ -123,6 +124,7 @@
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|--|--|--|--|
 |pk-membership_id|PK|id|기본 키|
 |fk-user_id|FK|user_id|외래 키|
 |fk-group_id|FK|group_id|외래 키|
@@ -130,7 +132,7 @@
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|---|--|
 
 -> 미정 / user_id, group_id, is_active 를 복합 인덱스로 생성. 순서에 대해서 사용되는 요청들을 보고 판단해야함
 
@@ -165,13 +167,14 @@
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|--|--|--|--|
 |pk-invitation_id|PK|id|기본 키|
 |fk-group_id|FK|group_id|외래 키|
 |unique-token|UNIQUE|token|유니크 값|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|--|--|
 |idx-token|token|그룹에 가입을 하는 사용자는 token 값을 통해 유효 검증을 하고 그룹에 가입함|
 
 ### 관계
@@ -212,12 +215,13 @@
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|--|--|--|--|
 |pk-post_id|PK|id|기본 키|
 |fk-seller_id|FK|seller_id|외래 키|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|--|--|
 
 인덱스 미정 
 
@@ -256,13 +260,14 @@
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|--|--|--|--|
 |pk-post_image_id|PK|id|기본 키|
 |fk-post_id|FK|post_id|외래 키|
 
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|--|--|
 |idx-post_id-sort_order-deleted_at| (post_id, sort_order, deleted_at) | 이미지는 게시글 기준으로 조회되고 순서대로 조회되어야해서 post_id와 sort_order를 복합인덱스로 두었음. 그러면서 삭제된 값은 레인지 조회에서 삭제시키기 위해 deleted_at도 인덱스 값으로 넣음|
 
 * null 값에 대한 인덱스도 유효하지 되는지 확인해봐야함.
@@ -299,13 +304,14 @@
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|--|--|--|--|
 |pk-chatroom_id|PK|id|기본 키|
 |fk-post_id|FK|post_id|외래 키|
 |fk-buyer_id|FK|buyer_id|외래 키|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|--|--|
 |idx-buyer_id-last_message_id-post_id | (buyer_id, last_message_id, post_id) | 아래에 설명 첨부 |
 
 ### 관계
@@ -352,12 +358,13 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|--|--|--|--|
 |pk-id|PK|id|기본 키|
 |unique-created_at-id|UNIQUE|(created_at, id)|유니크 값|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|--|--|
 |idx-chatroom_id-created_at-id|(chatroom_id, created_at, id)|한 채팅방의 채팅 내역을 시간 순으로 정렬하기 위함. 다만 고려할 건 created_at과 id 중 무엇을 우선되는 인덱스로 사용할 것인지에 대한 고민 필요
 
 ### 관계
@@ -387,13 +394,14 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
+|--|--|--|--|
 |pk-keyword_subscription_id|PK|id|기본 키|
 |fk-membership_id|FK|membership_id|외래 키|
 |unique-keyword|UNIQUE|keyword|유니크 키|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|--|--|
 |idx-membership_id|membership_id|그룹원 별로 등록한 키워드를 조회할 때 필요|
 
 ### 관계
@@ -437,7 +445,7 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|-|-|
+|--|--|
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
