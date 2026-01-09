@@ -512,6 +512,7 @@ deploy |
 <br />
 
 ## API
+[API 문서](https://docs.google.com/spreadsheets/d/1sBJMenTLogZoTrjTurKXGQEnARMtK6AhTycmQVYFhDg/edit?gid=1878554884#gid=1878554884)
 1. [API 인증 흐름](API 인증 흐름 링크)
 2. [API 응답 규격](응답 규격 링크)
 3. [에러 메세지 목록](에러 목록 링크)
