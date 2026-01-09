@@ -390,6 +390,7 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 |id|bigint| | NOT NULL | PK, auto-increase|
 |membership_id|bigint| | NOT NULL | FK, membership의 id 값, 키워드 등록할 그룹원 정보|
 |keyword|varchar|30|NOT NULL| | 등록한 키워드 값|
+|created_at|datetime| | NOT NULL | | 키워드 등록 시각|
 |deleted_at|datetime| | NULL | null | 삭제 시각|
 
 ### 제약 조건
@@ -402,7 +403,7 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
 |--|--|
-|idx-membership_id|membership_id|그룹원 별로 등록한 키워드를 조회할 때 필요|
+|idx-membership_id-created_at-id|(membership_id, created_at, id) |그룹원 별로 등록한 키워드를 조회할 때 필요, 또한 키워드의 조회 기준은 등록한 키워드 순|
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
@@ -434,6 +435,7 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 |image_url_snapshot|varchar(500)|NULL|null| 키워드라면 물품의 첫 이미지 url 스냅샷, 채팅이라면 Null|
 |created_at|datetime| | NOT NULL | | 알림 생성 시각|
 |deleted_at|datetime| | NULL | null | 알림 삭제 시각|
+|read_at|datetime| | NULL | null | 알림을 읽은 시각|
 
 ### 제약 조건
 |제약 조건 이름|유형|필드 이름|설명|
@@ -442,10 +444,13 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 |fk-user_id|FK|user_id|외래 키|
 |fk-post_id|FK|post_id|외래 키|
 |fk-chatrom_id|FK|chatroom_id|외래 키|
+|check-only-one-target|CHECK|(post_id, chatroom_id)|(post_id <> chatroom_id)|
+|unique-user_id-post_id-chatroom_id|UNIQUE|(user_id, post_id, chatroom_id)| 유저는 같은 등록 게시글에 대해서 혹은 같은 채팅방에 대해서 한 번의 알림만 허용|
 
 ### 인덱스
 |인덱스 이름| 필드 이름 | 인덱싱 이유|
-|--|--|
+|--|--|--|
+|idx-user_id-deleted_at-created_at-id|(user_id, delete_at, created_at, id)| 알림은 사용자 기준으로 조회됨. 삭제된 알림은 조회될 필요 없고 시간 역순으로 정렬하기에 인덱스 요소를 이렇게 구성. 생성 시간이 동일할 수 있으니 이럴 때는 id 값 기준 비교를 위해 id도 인덱스 요소로 추가|
 
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
