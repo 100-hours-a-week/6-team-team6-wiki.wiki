@@ -18,6 +18,16 @@
 3. [Cloud Wiki](Cloud-Wiki)
 3. [AI Wiki](AI-Wiki)
 
+
+## AI Wiki
+- [1. 모델 API 설계](1.-모델-api-설계)
+- [2. 모델 추론 성능 최적화](2.-모델-추론-성능-최적화)
+- [3. 서비스 아키텍처 모듈화](3.-서비스-아키텍처-모듈화)
+
+<br>
+
+- [4. 멀티스텝 AI 체인 파이프라인](4.-멀티스텝-AI-체인-파이프라인)
+
 ---
 ## PL Meeting
 1. [cloud PL Meeting](Cloud-PL)
