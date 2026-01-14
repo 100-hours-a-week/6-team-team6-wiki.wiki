@@ -306,7 +306,7 @@ team $16/월 (repo 무제한) | 현재 무료 (변경 예정) | 자체 인프라
 
 private subnet의 경우, natGateway를 통해서 서빙한다면, nat비용 0.059 + GB당 요금이 0.059가 추가 부과된다. 이미지의 크기가 작지 않기때문에, ecr과 vpc endpoint (0.01/시간 + 0.01/GB) * 2endpoint 로, nat 대비 33% 수준으로 저렴하다.
 
-<img width="2324" height="364" alt="image" src="https://github.com/user-attachments/assets/f212eb42-140f-4440-a16f-e9d740a1fefd" />
+<img width="900" height="364" alt="image" src="https://github.com/user-attachments/assets/f212eb42-140f-4440-a16f-e9d740a1fefd" />
 
 ### 2.4 public or private registry
 
@@ -339,7 +339,7 @@ fix: 버그 수정         → patch 증가 (1.2.0 → 1.2.1)
 
 ### Docker 적용 후 아키텍처 (싱글 인스턴스)
 
-<img width="1502" height="954" alt="image" src="https://github.com/user-attachments/assets/26eb67f4-cd04-4843-addb-b13da825b52c" />
+<img width="900" height="800" alt="image" src="https://github.com/user-attachments/assets/26eb67f4-cd04-4843-addb-b13da825b52c" />
 
 ### 4.1 환경별 컨테이너 구성 비교
 
@@ -670,7 +670,7 @@ MVP 검증 후 서비스가 성장하면서 **단일 인스턴스의 한계**를
 
 ### 9.0 아키텍처 다이어그램
 
-<img width="2816" height="1536" alt="image" src="https://github.com/user-attachments/assets/6a64887c-020d-4432-a77a-4f191b3902d5" />
+<img width="900" height="800" alt="image" src="https://github.com/user-attachments/assets/6a64887c-020d-4432-a77a-4f191b3902d5" />
 
 #### 비용 산정
 
