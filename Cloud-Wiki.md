@@ -6,3 +6,4 @@
 - [빅뱅배포 수작업 설계](Big-Bang-Deployment)
 - [CI 파이프라인 설계](CI-pipeline-설계-문서)
 - [CD 파이프라인 설계](CD-pipeline-설계-문서)
+- [도커 컨테이너화 배포 설계](Docker-설계-문서)
