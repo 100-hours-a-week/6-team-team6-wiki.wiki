@@ -64,7 +64,7 @@ Docker를 도입하면 Dockerfile로 환경을 코드화하여 서버 간 일관
 
 ### 3.2 아키텍처 다이어그램
 
-<img width="900" height="1536" alt="image" src="https://github.com/user-attachments/assets/ed369cf8-8bd5-426e-9690-b72959f4db6d" />
+<img width="900" height="900" alt="image" src="https://github.com/user-attachments/assets/ed369cf8-8bd5-426e-9690-b72959f4db6d" />
 
 ### 3.3 아키텍처 변경점과 확장성 기준 충족
 
