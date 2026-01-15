@@ -2,7 +2,7 @@
 
 MVP 검증 후 서비스가 성장하면서 **단일 인스턴스의 한계**를 넘어서는 시점이 옵니다. 쿠버네티스(5-6단계) 도입 전, Docker + ALB 기반의 중간 규모 아키텍처를 설계합니다.
 
-![image.png](attachment:ec869844-dece-4e98-85d2-f76357eaca36:image.png)
+<img width="972" height="728" alt="image" src="https://github.com/user-attachments/assets/a19791b6-bfee-4506-a498-165a9605f4b5" />
 
 ### 1.0 성장 시나리오 산정
 
