@@ -544,7 +544,7 @@ team $16/월 (repo 무제한) | 현재 무료 (변경 예정) | 자체 인프라
 
 private subnet의 경우, natGateway를 통해서 서빙한다면, nat비용 0.059 + GB당 요금이 0.059가 추가 부과된다. 이미지의 크기가 작지 않기때문에, ecr과 vpc endpoint (0.01/시간 + 0.01/GB) * 2endpoint 로, nat 대비 33% 수준으로 저렴하다.
 
-![image.png](attachment:27c940c7-78d6-486d-b430-1a4c597e108f:image.png)
+<img width="900" height="364" alt="image" src="https://github.com/user-attachments/assets/f237e752-de0c-4bd9-97f4-4ab0dabf6946" />
 
 ### 4.3 public or private registry
 
