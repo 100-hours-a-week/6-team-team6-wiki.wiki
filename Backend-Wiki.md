@@ -468,61 +468,6 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 
 </details>
 
-### 3. 커밋 메시지 컨벤션
-> 예시 
-<br>
-
-** 커밋 메시지는 type: message 형식을 따르며, 아래의 규칙을 따릅니다. **  
-
-**제목 규칙**
-
-- 제목은 다음 대소문자 스타일 중 하나를 따라야 합니다:
-    - sentence-case
-    - start-case
-    - pascal-case
-    - upper-case
-    - lower-case
-- 제목 끝에 마침표(.)를 사용하지 않습니다.
-- 제목은 최소 5자 이상이어야 합니다.
-- 전체 헤더는 72자를 초과하지 않아야 합니다.
-
-타입 | 설명
--- | --
-build | 
-chore | 
-content | 
-docs | 
-feat | 
-fix | 
-refactor | 
-style | 
-test | 
-deploy | 
-
-#### 커밋 메시지 형식
-<pre><code>type: 제목 (#이슈번호)
-
-본문 (선택 사항)
-
-</code></pre>
-
-예시
-<pre><code>feat: 기능 요약 (#이슈번호)
-
-기능에 대한 간단한 설명 추가
-
-</code></pre>
-
-### 4. 추가 규칙
-> 예시 <br>
-<ul>
-<li>PR 제목은 커밋 메시지와 동일한 형식을 유지합니다.</li>
-<li>한 번의 PR은 하나의 목적을 가져야 합니다.</li>
-<li>코드 리뷰를 거친 후 병합을 수행합니다.</li>
-</ul>
-<p>이 컨벤션을 준수하여 팀의 코드 품질을 유지하고 원활한 협업을 진행합시다!</p>
-<!-- notionvc: template-id-placeholder -->
-
 <br />
 
 ## 트러블 슈팅
