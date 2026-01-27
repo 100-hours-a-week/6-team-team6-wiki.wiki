@@ -356,7 +356,7 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 ### 필드 정의
 |필드 이름|데이터 타입|길이|null 여부|기본값|설명|
 |-------|--------|---|--------|----|---|
-|id|bigint| | NOT NULL | | PK, ULID, 채팅은 시간 순 정렬이 필요해서 정렬 기준을 위해 정렬이 가능한 id값인 ULID 사용|
+|id|bigint| | NOT NULL | | PK, ~ULID~ TSID, 채팅은 시간 순 정렬이 필요해서 정렬 기준을 위해 정렬이 가능한 id값인 TSID 사용|
 |sender_id|bigint| | NOT NULL | |채팅방의 판매자와 구매자 중 어느 사용자가 보냈는지 파악하기 위한 값|
 |chatroom_id|bigint| | NOT NULL | | FK, chatroom의 id 값|
 |content|varchar|500|NOT NULL | |메시지의 내용|
@@ -376,6 +376,9 @@ chatroom에 (buyer_id, last_message_id, post_id) 인덱스 추가 이유
 ### 관계
 |참조 테이블| 참조 필드 | 관계 유형|참조 작업|
 |--|--|--|--|
+
+PK id를 Auto-increase가 아닌 값으로 한 이유 : mysql auto-increase 전략은 키를 db가 생성. 채팅 메시지를 보내면 채팅방 엔티티에 마지막 메시지 id를 저장해야함. 여기서 두 번의 쿼리가 발생하는데 쓰기 작업이 많은 채팅 메시지 특성 상 쿼리를 줄이고자 애플리케이션 레벨에서 키를 만들 수 있는 방법을 채택.
+ULID가 아닌 TSID를 선택한 이유 : 두 개 다 중복 가능성은 낮으나 ULID는 128비트이고 TSID는 64비트로 더 가벼움. 또한 JPA에서 제공하는 기술이기에 안정적이라 판단.
 
 </details>
 
