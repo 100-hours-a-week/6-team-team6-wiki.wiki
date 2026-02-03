@@ -70,11 +70,13 @@ PR이 열리면 Branch Protection이 요구하는 모든 것이 자연스럽게 
 - CI가 통과하면 "Ready for review" 상태가 된다
 - 리뷰어가 승인하면 머지할 수 있다
 
+
 **Branch Protection을 우회하는 게 아니라, Protection의 프로세스를 자동화한 것이다.**
 
 ### 브랜치 흐름 다이어그램
 
-![스크린샷 2026-01-29 오후 1.14.05.png](attachment:58bb0a1d-b943-4388-a638-23e286515e64:스크린샷_2026-01-29_오후_1.14.05.png)
+<img width="951" height="427" alt="스크린샷 2026-01-29 오후 1 14 05" src="https://github.com/user-attachments/assets/d17a7135-6b4c-44cf-a0d3-6acfad2463ea" />
+
 
 ### 브랜치별 역할과 Protection 설정
 
@@ -271,16 +273,16 @@ Dev CD 안에서 배포가 끝난 뒤, 다음 단계가 자동으로 실행된�
 ### 서비스별 파이프라인 다이어그램
 
 **[FE 파이프라인 다이어그램]**
+<img width="1200" height="400" alt="CICD_부분캡처" src="https://github.com/user-attachments/assets/e61cc49c-73f2-48c2-8572-9ebd85fcea7e" />
 
-![스크린샷 2026-01-28 오후 2.00.06.png](attachment:bbe1a41b-bd40-44bf-9567-92df4cf8c15e:스크린샷_2026-01-28_오후_2.00.06.png)
 
 **[BE 파이프라인 다이어그램]**
+<img width="1200" height="400" alt="Backend_CICD_ReleasePR_v3" src="https://github.com/user-attachments/assets/27050b9e-80cd-4cbb-8498-cd07f81562aa" />
 
-![스크린샷 2026-01-28 오후 1.56.09.png](attachment:47e14395-0ee1-4fe3-817a-ac8c728b0bfa:스크린샷_2026-01-28_오후_1.56.09.png)
 
 **[AI 파이프라인 다이어그램]**
+<img width="1200" height="400" alt="AI_CICD_ReleasePR_v3" src="https://github.com/user-attachments/assets/997a2967-9bf5-47c8-98ca-54d6c660bcf9" />
 
-![스크린샷 2026-01-28 오후 1.56.19.png](attachment:38450715-6661-434c-8627-bc1570df650b:스크린샷_2026-01-28_오후_1.56.19.png)
 
 ### Dev 환경 배포: 빠른 피드백을 위한 직접 교체
 
