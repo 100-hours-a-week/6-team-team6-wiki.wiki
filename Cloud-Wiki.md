@@ -17,3 +17,5 @@
 - [CI CD 전략](CI-CD-설계-문서)
 - [terraform Iac 도입기](terraform-문서)
 - [인프라 보안 설계](Infra-Security-문서)
+- [SLI SLO, 장애 모니터링 알림](SLI-SLO-설계문서)
+
