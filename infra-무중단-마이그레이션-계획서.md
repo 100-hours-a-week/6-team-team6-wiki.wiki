@@ -1,482 +1,446 @@
-# Billage 인프라 무중단 마이그레이션 아키텍처 설계서
+# 무중단 인프라 마이그레이션 계획서
+EC2 단일 인스턴스 → ALB + ASG 구조 전환  
+Billage C2C 렌탈 플랫폼
 
-## 1. 배경 및 목적
-
-### 1.1 현재 아키텍처(AS-IS)의 한계
-
-Billage는 현재 단일 EC2 인스턴스 위에서 모든 서비스가 동작하는 모놀리식 배포 구조를 채택하고 있다. 구체적으로 Systemd가 Spring Boot WAS 프로세스를 관리하고, Nginx가 리버스 프록시로 앞단에서 라우팅을 수행하며, MySQL과 Redis가 동일 인스턴스의 localhost에 설치되어 있다. 채팅 기능(WebSocket)은 단일 프로세스 메모리 기반으로 세션을 유지하고 있다.
-
-이 구조는 다음과 같은 구조적 리스크를 내포한다.
-
-- **단일 장애점(SPOF)**: 인스턴스 장애 = 전체 서비스 장애. WAS, DB, Cache, WebSocket 세션이 모두 하나의 장애 도메인에 묶여 있다.
-- **수평 확장 불가**: 1000 QPS 목표 트래픽을 단일 인스턴스로 흡수하기 어렵고, 트래픽 급증 시 Auto Scaling이 불가능하다.
-- **배포 시 다운타임**: Systemd restart 방식의 배포는 프로세스 재시작 동안 요청 유실이 발생한다.
-- **WebSocket 세션 고정**: 메모리 기반 세션은 인스턴스가 2대 이상이 되는 순간 메시지 전파가 불가능하다.
-
-### 1.2 목표 아키텍처(TO-BE)
-
-| 계층 | AS-IS | TO-BE |
-|------|-------|-------|
-| **Load Balancer** | Nginx (단일 인스턴스) | ALB (Application Load Balancer) |
-| **Compute** | 단일 EC2 + Systemd | ASG (Auto Scaling Group) + Docker |
-| **Database** | localhost MySQL | Amazon RDS (Multi-AZ) |
-| **Cache** | localhost Redis | Amazon ElastiCache for Redis |
-| **WebSocket** | 프로세스 메모리 기반 | Redis Pub/Sub 기반 분산 세션 |
-| **DNS** | Route53 → 단일 EIP | Route53 → ALB DNS |
-
-### 1.3 핵심 제약 조건
-
-| 제약 사항 | 상세 | 허용 범위 |
-|-----------|------|-----------|
-| **Zero Downtime** | 서비스 중단 없이 전환 완료 | HTTP 요청 유실 0건 |
-| **데이터 정합성** | 마이그레이션 도중 데이터 유실 방지 | 유실 0건, RPO = 0 |
-| **목표 트래픽** | k6 기반 부하 검증 | 1000 QPS sustained |
+| 항목 | 값 |
+|---|---|
+| 작성일 | 2026-03-02 |
+| 대상 서비스 | Billage C2C 렌탈 플랫폼 |
+| 현재 구조 | DNS → EC2(EIP) → Nginx → Spring Boot → RDS |
+| 목표 구조 | DNS → ALB → ASG(Target Group) → RDS |
+| 환경 | MAU 30만 / ~300 QPS / HTTPS |
+| DB 상태 | RDS로 마이그레이션 완료 (Native Replication) |
 
 ---
 
-## 2. 핵심 기술적 의사결정 (Technical Decision Log)
+## 근본 목적
+기존 EC2 기반 단일 엔드포인트에서 신규 ALB + ASG 기반 경량 인프라 전환으로 안전하게 이동하기 위한 실행 계획을 정한다.
 
-### Decision #1: 데이터 계층 선행 전환 (Data First)
+## 비목적
+요금 정책 확정, 신규 기능 배포, 영구 운영 자동화 설계는 본 문서 범위 밖으로 둔다.
 
-**문제 정의**
+## 1. 범위와 전제
 
-트래픽과 데이터를 동시에 옮기면 "Source of Truth가 2개"인 상태가 발생한다. 기존 서버의 localhost MySQL과 신규 RDS에 동시에 쓰기가 발생하면, 양방향 동기화(Double Write)가 필요해지고, 이는 충돌 해소(Conflict Resolution) 로직이 없는 현재 애플리케이션에서 데이터 정합성을 보장할 수 없다.
+DB는 이미 EC2 MySQL에서 RDS로 마이그레이션을 완료했다. Native Replication을 통해 실시간 동기화를 유지하면서 전환했고, 만일의 사태에 대비한 역복제 구성까지 갖춰놓은 상태다. 이 문서는 그 다음 단계인 인프라 전환을 다루며, 사용자 트래픽이 레거시 EC2에서 신규 ALB+ASG 구조로 이동하는 과정을 계획한다.
 
-**해결 방안**
+전제는 다음과 같다.
 
-트래픽을 옮기기 **전에**, 기존 서버의 애플리케이션이 참조하는 DB/Redis 엔드포인트를 신규 RDS 및 ElastiCache로 먼저 전환한다.
+- DB 마이그레이션에서 역복제로 “즉시 롤백”을 보장했다.
+- 인프라 전환에서도 동일한 수준의 롤백 안전성을 확보한다.
+- 전환/롤백 스위치는 **통제 가능하고 수 초 내 반영되는 계층**에 둔다.
+- DNS 변경은 최종 구조의 퍼블릭 엔드포인트를 고정하기 위한 **1회 작업**으로만 수행한다.
 
-```
-[Phase 1] 기존 서버 → localhost MySQL/Redis  (현재)
-[Phase 2] 기존 서버 → RDS / ElastiCache       (데이터 계층만 전환)
-[Phase 3] 신규 ASG  → RDS / ElastiCache       (트래픽 전환)
-```
-
-**근거**
-
-- Source of Truth를 항상 1개로 유지하여 Double Write 이슈를 원천 차단한다.
-- Phase 2에서 문제가 발생하면 `application.yml`의 datasource URL만 localhost로 원복하면 되므로, 롤백이 단순하다.
-- RDS Multi-AZ 전환 이후에는 DB 계층의 고가용성이 즉시 확보된다.
-
-**리스크 및 완화**
-
-| 리스크 | 영향 | 완화 방안 |
-|--------|------|-----------|
-| RDS 전환 후 네트워크 레이턴시 증가 | 기존 localhost(~0.1ms) → VPC 내부(~1ms) | Phase 2 이후 k6로 레이턴시 베이스라인 측정. P99 < 10ms 확인 |
-| 데이터 마이그레이션 중 쓰기 충돌 | 데이터 유실 가능 | MySQL → RDS 마이그레이션 시 짧은 쓰기 중단(maintenance window) 적용 후 DMS 또는 mysqldump + replication 활용 |
+> **설계 원칙 **  
+> 롤백은 어느 계층에서든 **즉시, 예측 가능하게** 수행되어야 한다. DNS 캐싱처럼 통제 불가능한 변수를 “전환/롤백 스위치”로 채택하지 않는다.
 
 ---
 
-### Decision #2: Nginx 브릿지 전략 (The Nginx Bridge Strategy)
+## 2. “무중단”의 정의와 허용 기준
 
-**문제 정의**
+무중단이라는 말은 많이 쓰이지만, 정의 없이 쓰면 전환 결과를 성공인지 실패인지 판단할 수 없다. 서비스 SLO 기준으로 아래를 “무중단”의 정량 정의로 확정한다.
 
-DNS(Route53) 레코드를 직접 변경하여 트래픽을 전환하면, DNS 캐싱(TTL)으로 인해 전환 시점을 정밀하게 제어할 수 없다. 클라이언트/ISP/중간 리졸버의 캐시 TTL이 제각각이므로, 문제 발생 시 롤백에 수십 분~수 시간이 소요될 수 있다.
+| 항목 | 기준 | 의도 |
+|---|---:|---|
+| 최대 체감 다운타임 | ≤ 3초 | 새로고침 1회 수준 |
+| 전환 구간 에러율 | ≤ 0.1% | 300 QPS 기준 전환 순간 일부 실패 허용 |
+| p99 지연 증가 | 기준선 대비 2배 이하 | “느려졌지만 장애는 아님” 범위 |
+| 세션 영향 | 강제 로그아웃 ≤ 0.5% | 세션/쿠키 이슈 조기 탐지 |
+| 데이터 유실 | 0건 | 라우팅 전환이므로 쓰기 유실 불허 |
 
-**해결 방안**
+DB가 동일하게 유지되는 전환이므로 “데이터 유실 0”은 사실상 중복 실행/재시도 설계(POST 재시도 정책, 멱등성 키)에서 갈린다.
 
-DNS를 변경하지 않고, 기존 Nginx의 `proxy_pass` 대상을 새 ALB의 DNS 주소로 변경한다. Nginx가 "임시 게이트웨이" 역할을 수행하며, 트래픽 제어권을 Nginx Config 레벨에서 확보한다.
+---
+
+## 3. 트래픽 전환 방식 비교 (판정 포함)
+
+트래픽을 레거시에서 신규로 옮기는 방법은 여러 가지가 있다. 각 방식의 특성을 정리하고, 본 문서에서 채택/배제 결정을 명시한다.
+
+### 3.1 DNS 스위칭 (A/CNAME 변경)
+
+| 구분 | 내용 |
+|---|---|
+| 개념 | DNS 레코드가 가리키는 IP를 레거시 → 신규로 변경 |
+| 장점 | 구성 요소 추가 없이 가장 단순 |
+| 치명적 단점 | DNS 캐싱은 통제 불가. TTL을 낮춰도 ISP/OS/브라우저가 무시 가능 |
+| 롤백 | DNS로 롤백해도 같은 캐싱 문제 반복. 즉시 복구 불가 |
+| 판정 | **전환 수단으로 사용하지 않는다 ** |
+
+DNS 스위칭의 가장 큰 문제는 “전환이 끝났다”고 판단할 수 없다는 점이다. TTL을 30초로 설정해도 ISP 리졸버나 운영체제 캐시가 이를 무시하는 경우가 흔하고, 결과적으로 같은 시간대에 어떤 사용자는 레거시로, 어떤 사용자는 신규로 들어오는 “긴 꼬리”가 생긴다. 이 상태에서 장애가 발생하면 원인 분석이 극도로 어려워진다.
+
+### 3.2 Route 53 Weighted / Failover 라우팅
+
+| 구분 | 내용 |
+|---|---|
+| 개념 | Weighted: 비율 기반 점진 전환 / Failover: 헬스체크 기반 자동 전환 |
+| 장점 | DNS 레벨에서 카나리 가능, Failover 시 자동 복구 |
+| 핵심 단점 | DNS 캐싱 문제 동일. 가중치 10%가 실제로는 리졸버 단위로 뭉쳐서 들어옴 |
+| 운영 문제 | 장애 대응 시 “지금 몇%가 어디로 가는지” 불명확 |
+| 판정 | **본 전환 수단에서 제외, 보조 수단으로만 유지 ** |
+
+“카나리 10%”로 설정해도 실제로는 리졸버 단위로 뭉쳐서 들어오기 때문에, 어떤 시점에는 0%일 수도 있고 어떤 시점에는 30%일 수도 있다. 운영자가 전환 비율을 관측/제어하는 감각이 무너진다.
+
+### 3.3 Nginx Upstream 전환
+
+| 구분 | 내용 |
+|---|---|
+| 개념 | 기존 퍼블릭 Nginx를 유지하고, upstream만 레거시 → 신규로 변경 |
+| 장점 | DNS 변경 없이 전환/롤백 가능. `nginx -s reload`로 수 초 내 완료 |
+| 단점 | 스위치 레이어가 서버(EC2/Nginx) 설정에 남아 있어 인프라 레벨 표준화가 지연됨 |
+| 판정 | **1차 카나리/전환 수단으로 채택 ** |
+
+### 3.4 ALB 기반 Blue-Green / Canary (최종 표준)
+
+| 구분 | 내용 |
+|---|---|
+| 개념 | Target Group 가중치로 점진 전환 및 즉시 롤백 |
+| 장점 | 헬스체크 + 자동 제외 + 연결 드레이닝으로 전환 품질 예측 가능 |
+| 롤백 | ALB 가중치 변경으로 수 초 내 즉시 복구 |
+| 비용 | 300 QPS 규모에서 운영 가능한 수준 |
+| 판정 | **최종 아키텍처의 스위치 레이어/운영 표준으로 채택 ** |
+
+본 문서의 핵심은 “ALB가 좋다/나쁘다”가 아니라, **스위치 레이어를 어디에 두고 어떤 순서로 최종 구조에 도달할 것인가**다. 이 관점에서 ALB Target Group 기반 전환은 최종 표준으로 유지하되, 카나리 시작 시점은 Upstream 전략으로 앞당긴다(섹션 4).
+
+### 3.5 CloudFront / CDN 오리진 스위치
+
+| 구분 | 내용 |
+|---|---|
+| 개념 | CDN 오리진을 레거시 → 신규로 전환 |
+| 장점 | 전 세계 대규모 트래픽, 정적 자산 중심일 때 효과적 |
+| 단점 | 동적 API 중심이면 이점 제한적. 캐시/쿠키/헤더 복잡도 증가 |
+| 판정 | **본 전환 수단에서 제외 ** |
+
+---
+
+## 4. Nginx Upstream 방식 vs ALB 먼저 고정 방식 — 비교 및 판정
+
+이 비교의 핵심은 “DNS를 언제 바꾸는가”가 아니라, **스위치 레이어(전환/롤백 스위치)를 어디에 두는가**다.
+
+- **Upstream 방식:** 스위치 레이어가 **EC2(Nginx)** 에 남아 있다.
+- **ALB 먼저 고정 방식:** 스위치 레이어가 **인프라 레벨(ALB)** 로 이동한다.
+
+### 4.1 Upstream 방식의 구조적 한계(단점 재정의)
+
+Upstream 방식의 단점은 “SPOF가 남는다”로만 설명하지 않는다. 기존 구조 자체가 이미 단일 인스턴스 기반이므로, 이를 새 리스크처럼 과장하는 논리는 설득력이 약하다. 대신, 아래의 구조적 한계를 명확히 인지한다.
+
+- **스위치 레이어가 EC2(Nginx)에 남아 있는 구조적 한계**  
+  전환/롤백 표준이 인프라 레벨이 아니라 서버 설정 레벨(`nginx.conf`)에 머문다.
+- **최종 아키텍처 도달이 지연됨**  
+  트래픽 스위치가 여전히 서버에 있으므로, “DNS → ALB → TG”라는 최종 경로 검증은 뒤로 밀린다.
+- **전환/운영 표준화가 인프라 레벨이 아니라 서버 설정 레벨에 머무름**  
+  가중치/헬스/드레이닝 같은 표준 기능이 ALB가 아니라 Nginx 설정으로 구현된다. 운영 표준이 분산된다.
+
+### 4.2 ALB 먼저 고정 방식의 장점(구조적 설명)
+
+ALB 먼저 고정 방식의 장점은 “좋다” 식의 일반론이 아니라, 스위치 레이어 위치가 바뀌면서 생기는 구조적 차이로 정리한다.
+
+- **카나리가 ‘최종 아키텍처 위에서’ 수행됨**  
+  사용자 트래픽이 이미 `DNS → ALB`로 진입하므로, 카나리 자체가 최종 경로(헤더 체인, TLS 경계 포함)를 검증한다.
+- **스위치 레이어가 인스턴스가 아니라 인프라 레벨(ALB)로 이동**  
+  전환/롤백이 서버 재배포나 설정 변경이 아니라, 인프라 구성(Listener Rule/Target Group Weight)으로 통일된다.
+- **이후 모든 전환이 Target Group 기반으로 표준화됨**  
+  “전환”이 곧 “Target Group 가중치 변경”이 되어, 운영 런북과 관측 방식이 일관된다.
+
+### 4.3 현실적 사례: Upstream 카나리가 ‘최종 구조 전체’를 검증하지 못하는 이유
+
+실제 운영에서 다음과 같은 착각이 발생할 수 있다.
+
+- **ACM 인증서를 ALB에 등록했기 때문에 TLS가 ALB에서 종료된다고 생각했다.**
+- 하지만 **실제로는 Nginx가 TLS termination을 수행**하고 있었다.
+
+원인은 간단하다. DNS가 여전히 EC2(EIP)를 가리키는 동안, 사용자 요청은 `:443`에서 Nginx로 들어와 Nginx에서 TLS가 종료된다. 이 상태에서 Nginx가 upstream으로 ALB(또는 신규 엔드포인트)로 프록시하더라도, **사용자 관점의 TLS 경계는 여전히 Nginx**다.
+
+따라서 Upstream 단계에서의 카나리는 아래를 “완전 검증”하지 못할 수 있다.
+
+- TLS termination 위치 변경에 따른 동작(리다이렉트, HSTS, 보안 헤더, 클라이언트 인증 등)
+- X-Forwarded-* / client IP 체인 변화
+- 퍼블릭 경계(보안그룹, 직접 접근 차단, 리스너 정책)에서의 동작
+
+즉, Upstream 카나리는 “신규 애플리케이션/런타임이 실제 트래픽에서 동작한다”는 검증에는 강하지만, **최종 아키텍처 전체 검증은 DNS가 ALB로 고정된 이후에 완료된다.**
+
+### 4.4 Upstream 방식의 장점
+
+Upstream 방식은 **카나리 시작 시점**에서 매우 강한 현실적 장점이 있다.
+
+- **DNS 캐싱 수렴을 기다릴 필요 없이 즉시 카나리 시작 가능**
+- **1단계 전환에 매우 안전하고 현실적인 전략**
+- **실패 시 `nginx reload`로 즉시 롤백 가능**
+- 반대로, **ALB 먼저 DNS 변경 방식은 DNS 캐싱이 완전히 수렴할 때까지 카나리 테스트 시작이 어렵다**  
+  (DNS 변경 직후에는 사용자 유입이 양쪽으로 길게 갈라져, “지금부터가 테스트 구간”을 깔끔하게 정의하기 어렵다)
+
+### 4.5 비교 논리 정리
+
+- **ALB 먼저 DNS 변경 방식:** DNS 수렴 이후 카나리
+- **Upstream 방식:** 카나리 먼저 수행 후 DNS는 마지막에 정리
+- 따라서 **테스트 시작 시점만 놓고 보면 Upstream이 더 유리할 수 있다.**
+
+### 4.6 판정
+
+**Upstream 방식을 1차 전환 전략으로 선택한다.** 이유는 단순하다.
+
+- **빠르게 실제 트래픽 기반 검증을 시작할 수 있기 때문**이다.
+
+다만, 아래의 구조적 한계를 인지하고 문서에 명시한다.
+
+- 스위치 레이어가 **EC2(Nginx)** 에 남아 있다.
+- 최종 아키텍처(특히 TLS 경계/헤더 체인/퍼블릭 경계) 검증은 **DNS가 ALB로 고정된 이후** 완료된다.
+
+따라서 다음 점검을 **별도 계획(Phase 3)** 으로 포함한다.
+
+- TLS 경계(TLS termination) 재검증
+- X-Forwarded-* / client IP 헤더 체인 검증
+- 퍼블릭 경계 동작(직접 접근 차단, 리스너 정책, 리다이렉트) 검증
+
+이 결정은 단일 리전, 수백 QPS 규모에서 “전환 안전성”과 “검증 착수 속도” 사이의 현실적 균형으로 정리한다.
+
+---
+
+## 5. 현재 / 목표 아키텍처
+
+### 5.1 현재 구조
+
+```text
+User
+  ↓
+DNS (service.example.com)
+  ↓
+EC2 (EIP) :443
+  ↓
+Nginx (reverse proxy + TLS termination)
+  ↓
+Spring Boot (:8080)
+  ↓
+RDS MySQL
+
+```
+5.2 전환 중간 구조 (Upstream 카나리 단계)
+```text
+User
+↓
+DNS (service.example.com)
+↓
+EC2 (EIP) :443
+↓
+Nginx (TLS termination + Switch Layer: upstream weight)
+├─ Legacy Spring Boot (:8080)
+└─ New Endpoint (ALB or ASG behind it)
+↓
+RDS MySQL (동일)
+```
+5.3 목표 구조 (최종)
+```text
+User
+↓
+DNS (service.example.com)
+↓
+ALB :443 (TLS termination, Switch Layer: Target Group weight)
+↓
+Target Group (Weighted Routing)
+├─ TG-Legacy: 기존 EC2 (Nginx + Spring Boot)  [전환 기간 한시적 유지]
+└─ TG-New: 신규 ASG (Spring Boot)
+↓
+RDS MySQL (동일)
+```
+## 6. Phase 0 — 사전 점검
+
+무중단 전환의 대부분은 전환 전에 결정된다. 전환 구간에는 레거시와 신규가 동시에 살아있게 되는데, 사고가 나는 지점은 정해져 있다.
+
+### 6.1 세션/상태
+
+서버 메모리에 세션을 저장하고 있다면, 전환 시 사용자가 강제 로그아웃되거나 상태가 초기화될 수 있다.
+
+- 우선순위 1: JWT 등 무상태 방식으로 전환
+- 우선순위 2: Redis 세션 스토어(Spring Session)로 외부화
+
+LB 스티키 세션은 사용하지 않는다   
+카나리/롤백 시 분산이 왜곡되어 관측/판단이 어려워진다.
+
+### 6.2 배치/스케줄러/컨슈머 중복 실행
+
+현재 코드 기준(2026-03-02 점검) 배치/스케줄러/컨슈머/잡 동작은 확인되지 않았다. 즉, 이 단계에서의 중복 실행 리스크는 현재 낮다.
+
+향후 잡/스케줄러/컨슈머를 추가할 경우:
+- 잡은 전용 워커로 분리
+- DB/Redis 락으로 리더 선출
+- 전환 구간에는 Feature flag로 비활성화
+
+### 6.3 스키마 호환성
+
+신규 앱이 DB 스키마 변경을 동반한다면, 레거시와 동시 운영 중 충돌이 발생할 수 있다.
+
+- 원칙: Backward compatible migration
+- 컬럼 추가: 양쪽 앱 모두 동작하도록 설계
+- 컬럼 제거/타입 변경: 전환 완료 후 마지막에 수행
+
+## 7. Phase 1 — 신규 환경 구성 및 관측 가능성 확보
+
+### 7.1 신규 ASG 환경 준비
+
+신규 ASG에 Spring Boot 앱을 배포하고, RDS는 기존과 동일하게 유지한다.
+
+- /health: liveness
+- /ready: DB 커넥션 풀 등 필수 의존성 확보 후에만 200
+
+/health가 너무 얕으면 “헬스체크는 OK인데 실제는 장애”가 발생한다.
+
+### 7.2 버전 식별 (필수)
+
+전환 중 “어느 요청이 레거시/신규에서 처리됐는지”가 보이지 않으면 검증이 불가능하다. 응답 헤더로 식별한다.
 
 ```nginx
-# AS-IS: 기존 서버의 Nginx 설정
-upstream billage_backend {
-    server 127.0.0.1:8080;  # localhost WAS
-}
+# Nginx 예시
+add_header X-Backend-Env "legacy" always;   # 레거시
+add_header X-Backend-Env "new" always;      # 신규
 
-# TO-BE (Phase 3): Nginx → ALB로 브릿지
-upstream billage_backend {
-    server billage-alb-xxxxxx.ap-northeast-2.elb.amazonaws.com:443;
-}
+# 배포 버전 식별
+add_header X-Release "2026-03-02-1" always;
 ```
 
-```bash
-# 적용: 무중단 Config Reload
-sudo nginx -t && sudo nginx -s reload
+## 8. Phase 2 — Nginx Upstream 카나리 전환 (Runbook)
 
-# 롤백: 즉시 원복 (< 1초)
-sudo nginx -t && sudo nginx -s reload  # upstream을 127.0.0.1로 되돌린 후
-```
+이 단계에서 스위치 레이어는 EC2(Nginx)에 존재한다. 목표는 “실제 트래픽 기반”으로 신규 환경을 빠르게 검증하는 것이다.
 
-**근거**
+### 8.1 Warm-up
 
-- `nginx -s reload`는 기존 Worker Process를 graceful하게 종료하므로 진행 중인 요청이 유실되지 않는다.
-- 롤백 소요 시간이 **1초 이내**로, DNS TTL 기반 롤백(수십 분)과 비교하여 압도적으로 빠르다.
-- DNS 변경은 모든 검증이 완료된 **최종 단계에서만** 수행하여 리스크를 최소화한다.
+전환 1~2분 전, 신규로 읽기 트래픽(GET)만 소량 흘려서 JVM JIT 컴파일, 캐시 워밍, 커넥션 풀 확장을 선소진한다. 멱등성 설계가 완비되지 않았다면 쓰기 포함 카나리는 금지한다.
 
-**Architecture Diagram (Phase 3)**
+### 8.2 전환 시퀀스
 
-```
-Client → Route53 → 기존 서버 EIP → Nginx (Bridge) → ALB → ASG (신규 인스턴스들)
-                                                       ↘
-                                                   RDS / ElastiCache
-```
+- 신규 ASG(또는 신규 ALB 엔드포인트)가 정상(ready)인지 확인
+- Nginx upstream에 신규 엔드포인트를 추가
+- 업스트림 가중치로 카나리 시작: 99/1 → 95/5 → 75/25 → 50/50 → 0/100
+- 각 단계 5~10분 관측 후 다음 단계 진행
+- 임계치 초과 시 즉시 롤백(섹션 8.3)
 
----
+운영 규칙   
+전환 단계는 “정해진 시퀀스”로 고정하고, 현장 재량으로 비율을 바꾸지 않는다. 관측 지표(섹션 11) 초과 시에는 단계 진행이 아니라 즉시 롤백을 우선한다.
 
-### Decision #3: 가중치 기반 Canary 트래픽 전환
+### 8.3 롤백
 
-**문제 정의**
+실패 시 Nginx upstream을 레거시 100%로 되돌리고 nginx -s reload 로 즉시 반영한다.
 
-트래픽을 0%에서 100%로 한 번에 전환하면(Big Bang), 신규 환경의 미발견 이슈가 전체 사용자에게 즉시 영향을 미친다. 점진적 전환이 필요하지만, Nginx 단독으로는 가중치 기반 라우팅의 정밀도와 헬스체크 연동이 부족하다.
+이 롤백은 DNS 캐싱과 무관하게 수 초 내 완료된다.
 
-**해결 방안**
+## 9. Phase 3 — ALB 고정 엔드포인트 설치 + 최종 구조 검증 (DNS 1회 변경)
 
-ALB 리스너 규칙의 **Weighted Target Group** 기능을 활용하여, 기존 서버 타겟 그룹과 신규 ASG 타겟 그룹 간의 트래픽 비율을 단계적으로 조절한다.
+Upstream 단계에서 신규 환경을 실제 트래픽으로 검증했더라도, 최종 구조 전체(TLS 경계/헤더 체인/퍼블릭 경계) 는 아직 검증되지 않았을 수 있다(섹션 4.3). 이 단계에서 스위치 레이어를 ALB로 이동시키고 최종 경로를 확정한다.
 
-```
-[Step 1]  기존 서버 TG: 100% | 신규 ASG TG:   0%   ← 초기 상태
-[Step 2]  기존 서버 TG:  90% | 신규 ASG TG:  10%   ← 카나리 시작
-[Step 3]  기존 서버 TG:  70% | 신규 ASG TG:  30%   ← 관찰 (30분)
-[Step 4]  기존 서버 TG:  50% | 신규 ASG TG:  50%   ← 관찰 (30분)
-[Step 5]  기존 서버 TG:   0% | 신규 ASG TG: 100%   ← 완전 전환
-```
+### 9.1 절차
 
-각 단계 전환 시 **k6로 1000 QPS 부하를 인가**하면서 아래 지표를 모니터링한다.
+- 퍼블릭 ALB 생성 + HTTPS 리스너 + ACM 인증서 연결
+- TG-Legacy 생성, 기존 EC2 등록(전환 기간 즉시 회귀 경로 확보 목적)
+- TG-New 생성, 신규 ASG 등록
+- 사전 검증: ALB DNS 이름으로 직접 호출하여 TLS/헤더/리다이렉트 동작 확인
+- DNS를 EC2 EIP → ALB DNS name으로 1회 변경 (저트래픽 시간대, 사전 TTL 하향)
+- DNS 수렴 관측(긴 꼬리 포함) 후 최종 구조 검증 완료 판정
 
-| 지표 | 임계값 (Abort Threshold) | 모니터링 도구 |
-|------|--------------------------|---------------|
-| HTTP 5xx Rate | > 1% | ALB CloudWatch + Grafana |
-| P99 Latency | > 500ms | Prometheus + Grafana |
-| Error Log Spike | 평소 대비 3x 이상 | Loki + Grafana Alert |
-| ASG Instance Health | Unhealthy > 0 | ALB Target Group Health Check |
+### 9.2 TLS 종료 위치 변경 점검
 
-**근거**
+이 단계에서 TLS termination이 Nginx → ALB 로 이동한다. 아래를 반드시 점검한다.
 
-- ALB의 가중치 변경은 API 호출 즉시 반영되므로, 이상 감지 시 **수 초 내 롤백**이 가능하다.
-- 각 단계에서 30분간 관찰함으로써, 지연 발현(Delayed Manifestation) 이슈도 포착할 수 있다.
-- k6 부하 테스트와 병행하여 실제 트래픽 + 인위적 부하 조건에서의 안정성을 동시에 검증한다.
+- X-Forwarded-Proto, X-Forwarded-For 체인 변화에 따른 앱 동작
+- 리다이렉트 로직
+- HTTPS 강제
+- 인증/콜백 URL 검증
+- 퍼블릭 경계 동작
+- 기존 EIP 직접 접근 차단 여부
+- ALB → EC2 인바운드 허용 여부(전환 기간 한시 운영 포함)
 
----
+사례 기반 주의점   
+ACM 인증서를 ALB에 등록해두었다고 해서, Upstream 단계에서 TLS가 ALB에서 종료됐다고 가정하지 않는다. DNS가 EC2를 가리키면, 사용자 트래픽의 TLS termination은 여전히 Nginx일 수 있다.
 
-### Decision #4: WebSocket / 채팅 마이그레이션
+### 9.3 이 단계의 리스크를 낮추는 이유
 
-**문제 정의**
+Upstream 단계에서 신규 런타임 자체는 이미 실제 트래픽으로 검증을 끝냈다.
 
-현재 WebSocket 세션은 단일 프로세스의 메모리에 저장되어 있다. ASG 환경(다중 인스턴스)에서는 사용자 A가 인스턴스 1에, 사용자 B가 인스턴스 2에 연결되면 메시지가 전파되지 않는다. 또한 트래픽 전환 과정에서 기존 WebSocket 연결을 강제 종료하면 메시지 유실이 발생한다.
+Phase 3의 핵심 리스크는 “앱 기능”이 아니라 경계(TLS/헤더/퍼블릭) 이동에 집중된다.
 
-**해결 방안**
+따라서 이 단계의 작업 범위를 경계 검증에 한정하고, 장애 시에는 ALB Target Group을 통해 즉시 회귀한다(아래 섹션 12).
 
-**(A) Redis Pub/Sub 브릿지 도입**
+## 10. Phase 4 — 스위치 레이어 표준화 및 레거시 제거
 
-모든 WAS 인스턴스가 ElastiCache Redis의 Pub/Sub 채널을 구독하여, 어떤 인스턴스에서 발생한 메시지든 전체 인스턴스로 전파되도록 한다.
+DNS가 ALB로 고정된 이후에는, 전환/롤백의 표준 스위치를 ALB Target Group 가중치로 통일한다.
 
-```
-[인스턴스 1] ──publish──→ [Redis Pub/Sub Channel: chat:{roomId}] ──subscribe──→ [인스턴스 2]
-[인스턴스 2] ──publish──→ [Redis Pub/Sub Channel: chat:{roomId}] ──subscribe──→ [인스턴스 1]
-```
+- (전환 기간) TG-Legacy 100 / TG-New 0
+- (검증 후) TG-Legacy 0 / TG-New 100
+- 안정화 이후 레거시 EC2(EIP/Nginx 포함) 단계적 제거
 
-Spring Boot에서의 구현 예시:
+이로써 스위치 레이어는 서버 설정에서 인프라 레벨로 완전히 이동하고, 이후 전환은 Target Group 기반으로 표준화된다.
 
-```java
-// Redis Pub/Sub 설정
-@Configuration
-public class RedisPubSubConfig {
-    @Bean
-    public RedisMessageListenerContainer container(
-            RedisConnectionFactory factory,
-            MessageListenerAdapter adapter) {
-        RedisMessageListenerContainer container = new RedisMessageListenerContainer();
-        container.setConnectionFactory(factory);
-        container.addMessageListener(adapter, new PatternTopic("chat:*"));
-        return container;
-    }
-}
+## 11. 전환 중/후 모니터링
 
-// WebSocket 메시지 핸들러에서 Redis로 발행
-@Override
-public void handleTextMessage(WebSocketSession session, TextMessage message) {
-    ChatMessage chatMsg = parseMessage(message);
-    // 로컬 세션 전파 대신 Redis Pub/Sub으로 발행
-    redisTemplate.convertAndSend("chat:" + chatMsg.getRoomId(), chatMsg);
-}
-```
+전환 전/중/후에 K6 등으로 지속 부하를 걸어 “무중단”을 계량한다. 응답 헤더의 X-Backend-Env 를 수집해서 신규로 얼마나 갔는지를 실제로 검증한다.
 
-**(B) 소켓 이관 전략: Graceful Drain**
+### 11.1 장애 감지 기준
 
-기존 연결을 강제로 끊지 않고, 클라이언트의 재연결 메커니즘에 의존하여 자연스럽게 신규 인스턴스로 이동시킨다.
+| 지표 | 정상 | 경고 | 장애 (즉시 롤백 후보) |
+|---|---|---|---|
+| 에러율 | < 0.01% | 0.01~0.1% | > 0.1% |
+| p99 | < 2x baseline | 2~3x | > 3x |
+| 5xx | 0 | 소량 | 지속 발생 |
+| 헬스체크 실패 | 0 | 간헐 | 연속 실패 |
 
-```
-[전환 전]
-  Client ──WebSocket──→ 기존 서버 (메모리 기반)
-
-[전환 중]
-  기존 연결: Client ──WebSocket──→ 기존 서버 (유지, 자연 종료 대기)
-  신규 연결: Client ──WebSocket──→ ALB ──→ ASG 인스턴스 (Redis Pub/Sub 기반)
-
-[전환 후]
-  모든 연결: Client ──WebSocket──→ ALB ──→ ASG 인스턴스 (Redis Pub/Sub 기반)
-```
-
-구체적인 전환 절차:
-
-1. **사전 배포**: 기존 서버에도 Redis Pub/Sub 로직을 배포한다. 이 시점부터 기존 서버와 신규 서버 모두 동일한 Redis 채널을 구독하므로, 어디에 연결되어 있든 메시지가 전파된다.
-2. **신규 연결 유도**: ALB의 WebSocket 경로(`/ws/**`)를 신규 ASG 타겟 그룹으로 라우팅한다.
-3. **기존 연결 자연 종료 대기**: 기존 서버의 WebSocket idle timeout(예: 30분)이 만료되면 클라이언트가 재연결을 시도하고, 이때 ALB를 통해 신규 인스턴스로 연결된다.
-
-**(C) 메시지 유실 방지 (Risk Management)**
-
-전환 순간의 짧은 다운타임(재연결 과정)에서 메시지 유실이 발생할 수 있다. 이를 완화하기 위한 방안:
-
-| 방안 | 설명 |
-|------|------|
-| **Redis Message Buffer** | 각 채팅방의 최근 N개 메시지를 Redis List에 별도 저장. 클라이언트 재연결 시 마지막 수신 메시지 ID 이후의 메시지를 fetch하여 갭을 메운다. |
-| **클라이언트 재연결 로직** | Exponential Backoff 기반 자동 재연결. 재연결 성공 시 `GET /api/chat/{roomId}/messages?after={lastMessageId}`로 누락 메시지를 보충한다. |
-| **전환 중 메시지 Persist** | 모든 채팅 메시지를 Redis Pub/Sub과 동시에 DB(MySQL)에 persist. WebSocket 전파 실패 시에도 데이터는 보존된다. |
-
-**수용한 리스크**: 재연결 과정(수 초)에서 실시간 푸시가 일시 지연될 수 있으나, 메시지 자체는 DB에 persist되고 클라이언트 재연결 시 fetch되므로 **메시지 유실은 0건**을 목표로 한다. 사용자 경험 관점에서 "메시지가 늦게 도착"할 수는 있으나 "메시지가 사라지지는 않는다."
-
----
-
-## 3. 단계별 마이그레이션 시나리오 (Step-by-Step)
+## 12. 예상 문제와 대응
 
-### Phase 0: 준비 (D-7 ~ D-3)
+| 문제 | 발생 조건 | 대응 |
+|---|---|---|
+| 세션 로그아웃 | 현재 서버 메모리 세션 미사용 | 상태 유지 요구 시 세션 외부화/무상태화 설계를 선결 |
+| 헬스체크 OK, 실제 장애 | /health가 너무 얕음 | /ready에 DB/필수 의존성 포함 |
+| POST 재시도 중복 | 프록시/LB 재시도 설정 | POST 재시도 금지 또는 멱등성 키 |
+| WebSocket 끊김 | 전환/드레이닝 | 드레이닝 / 재연결 로직 / 점진 전환 |
+| 헤더/스킴 불일치 | TLS 종료 위치 변경 | X-Forwarded-* 처리 점검 |
 
-| # | 작업 | 담당 | 완료 조건 |
-|---|------|------|-----------|
-| 0-1 | AWS 리소스 프로비저닝 (Terraform) | Cloud | RDS, ElastiCache, ALB, ASG, ECR 생성 완료 |
-| 0-2 | Docker 이미지 빌드 및 ECR 푸시 | Backend | `docker run` 후 헬스체크(`/actuator/health`) 정상 응답 |
-| 0-3 | ASG Launch Template 설정 | Cloud | 인스턴스 부팅 시 ECR에서 이미지 pull + 컨테이너 자동 시작 |
-| 0-4 | Redis Pub/Sub 로직 개발 및 기존 서버 배포 | Backend | 기존 서버에서 Redis Pub/Sub 채널 구독/발행 정상 동작 확인 |
-| 0-5 | 클라이언트 WebSocket 재연결 로직 검증 | Frontend | 서버 강제 종료 → 재연결 → 누락 메시지 fetch 성공 확인 |
-| 0-6 | k6 부하 테스트 스크립트 작성 | Backend | HTTP + WebSocket 시나리오 포함, 1000 QPS 생성 가능 확인 |
-| 0-7 | Grafana 대시보드 및 Alert 구성 | Cloud | ALB 5xx, P99 Latency, ASG Health 알림 동작 확인 |
-
-### Phase 1: 데이터 계층 전환 (D-2)
-
-```
-실행 전: 기존 서버 → localhost MySQL + localhost Redis
-실행 후: 기존 서버 → RDS + ElastiCache
-```
-
-| # | 작업 | 상세 |
-|---|------|------|
-| 1-1 | **DB 마이그레이션** | `mysqldump --single-transaction --master-data=2`로 전체 덤프 → RDS로 import. 이후 binlog replication 설정으로 실시간 동기화 시작. |
-| 1-2 | **동기화 검증** | `SHOW SLAVE STATUS`에서 `Seconds_Behind_Master = 0` 확인. 주요 테이블 row count 비교. |
-| 1-3 | **Redis 데이터 마이그레이션** | Redis 세션/캐시 데이터는 휘발성이므로, 애플리케이션 레벨에서 cache-miss 시 DB 조회 후 재적재되도록 설계. 별도 마이그레이션 불필요. |
-| 1-4 | **Cutover (쓰기 전환)** | 짧은 maintenance window(~30초) 동안: ① 기존 서버 WAS 쓰기 일시 중단 (readOnly mode) ② Replication lag = 0 확인 ③ `application.yml`의 datasource를 RDS 엔드포인트로 변경 ④ WAS 재시작 ⑤ 쓰기 재개 |
-| 1-5 | **검증** | k6로 기존 서버에 500 QPS 부하 인가. 에러율 0%, P99 Latency < 10ms 확인. |
-
-**롤백 트리거**: P99 Latency > 50ms 또는 5xx Rate > 0.5%  
-**롤백 방법**: `application.yml`을 localhost로 원복 후 WAS 재시작 (~30초)
-
-### Phase 2: Nginx 브릿지 연결 (D-1)
-
-```
-실행 전: Client → Nginx → localhost:8080 (WAS)
-실행 후: Client → Nginx → ALB → ASG + 기존 서버 TG
-```
-
-| # | 작업 | 상세 |
-|---|------|------|
-| 2-1 | **ALB 타겟 그룹 구성** | TG-Legacy: 기존 서버를 **포트 8080(WAS 직접)**으로 등록 (weight: 100). TG-New: ASG 인스턴스를 포트 8080으로 등록 (weight: 0). ⚠️ Nginx 포트(80)가 아닌 WAS 포트로 등록해야 Nginx→ALB→Nginx 순환 참조(Loop)를 방지할 수 있다. |
-| 2-2 | **보안 그룹 인바운드 추가** | 기존 EC2 보안 그룹에 `TCP 8080 / Source: ALB 보안 그룹` 인바운드 규칙을 추가한다. 이 설정이 누락되면 ALB 헬스체크 실패 → 502 에러가 발생한다. |
-| 2-3 | **ALB 헬스체크 확인** | 양쪽 TG 모두 `/actuator/health`에 200 응답 확인. |
-| 2-4 | **Nginx upstream 변경** | `proxy_pass`를 ALB DNS로 변경. `nginx -t && nginx -s reload` 실행. |
-| 2-5 | **E2E 검증** | 브라우저에서 전체 사용자 플로우(회원가입 → 로그인 → 대여 등록 → 채팅) 수동 테스트. |
-| 2-6 | **부하 검증** | k6로 1000 QPS 인가. 기존 서버 TG 100%인 상태에서 Nginx → ALB 경유 시 추가 레이턴시 측정. |
-
-**롤백 트리거**: E2E 테스트 실패 또는 레이턴시 20ms 이상 증가  
-**롤백 방법**: Nginx upstream을 `127.0.0.1:8080`으로 원복 후 reload (~1초)
-
-### Phase 3: 가중치 기반 트래픽 전환 (D-Day)
-
-| # | 가중치 (Legacy:New) | 지속 시간 | 검증 항목 |
-|---|---------------------|-----------|-----------|
-| 3-1 | 90:10 | 30분 | 5xx < 1%, P99 < 500ms, 에러 로그 스파이크 없음 |
-| 3-2 | 70:30 | 30분 | 동일 기준 + ASG CPU < 70% |
-| 3-3 | 50:50 | 30분 | 동일 기준 + WebSocket 메시지 전파 정상 확인 |
-| 3-4 | 0:100 | 1시간 | 전체 지표 안정화 확인 |
-
-각 단계 전환 시 실행하는 명령:
-
-```bash
-# AWS CLI로 ALB 가중치 변경 (예: 90:10 → 70:30)
-aws elbv2 modify-rule \
-  --rule-arn $RULE_ARN \
-  --actions '[
-    {
-      "Type": "forward",
-      "ForwardConfig": {
-        "TargetGroups": [
-          {"TargetGroupArn": "'$TG_LEGACY_ARN'", "Weight": 70},
-          {"TargetGroupArn": "'$TG_NEW_ARN'", "Weight": 30}
-        ]
-      }
-    }
-  ]'
-```
-
-**롤백 트리거**: 임계값 초과 시 즉시 이전 가중치로 원복  
-**롤백 방법**: 동일 CLI 명령으로 가중치 역전환 (~5초)
-
-### Phase 4: DNS 최종 전환 및 정리 (D+1 ~ D+3)
-
-| # | 작업 | 상세 |
-|---|------|------|
-| 4-1 | **Route53 레코드 변경** | A Record(Alias)를 기존 EIP에서 ALB DNS로 변경. TTL을 사전에 60초로 낮춰 놓는다. |
-| 4-2 | **Nginx 브릿지 제거** | DNS 전파 완료(~24시간) 후 기존 Nginx 인스턴스를 라우팅에서 제거. |
-| 4-3 | **기존 서버 ALB TG 등록 해제** | TG-Legacy에서 기존 서버 인스턴스 제거. |
-| 4-4 | **기존 서버 종료** | 1주간 standby 유지 후 종료. AMI 백업 보관(30일). |
-| 4-5 | **비용 정리** | 미사용 EIP 해제, 기존 EBS 스냅샷 정리. |
-
----
-
-## 4. 리허설 및 검증 계획 (Dev Server)
-
-### 4.1 k6 부하 테스트 시나리오
-
-모든 부하 테스트는 **Dev 환경에서 리허설 후 Production에 적용**한다.
-
-**HTTP 부하 테스트 스크립트 (k6)**
-
-```javascript
-import http from 'k6/http';
-import { check, sleep } from 'k6';
-
-export const options = {
-  scenarios: {
-    canary_load: {
-      executor: 'constant-arrival-rate',
-      rate: 1000,            // 1000 QPS
-      timeUnit: '1s',
-      duration: '30m',
-      preAllocatedVUs: 200,
-      maxVUs: 500,
-    },
-  },
-  thresholds: {
-    http_req_failed: ['rate<0.01'],       // 에러율 < 1%
-    http_req_duration: ['p(99)<500'],     // P99 < 500ms
-  },
-};
-
-export default function () {
-  const res = http.get('https://billages.com/api/health');
-  check(res, {
-    'status is 200': (r) => r.status === 200,
-  });
-}
-```
-
-**WebSocket 부하 테스트 스크립트 (k6)**
-
-```javascript
-import ws from 'k6/ws';
-import { check } from 'k6';
-
-export const options = {
-  scenarios: {
-    websocket_test: {
-      executor: 'ramping-vus',
-      startVUs: 0,
-      stages: [
-        { duration: '2m', target: 500 },   // 500 동시 연결까지 증가
-        { duration: '10m', target: 500 },   // 유지
-        { duration: '2m', target: 0 },      // 종료
-      ],
-    },
-  },
-};
-
-export default function () {
-  const url = 'wss://billages.com/ws/chat';
-  const res = ws.connect(url, {}, function (socket) {
-    socket.on('open', () => {
-      socket.send(JSON.stringify({
-        type: 'JOIN',
-        roomId: `room-${__VU}`,
-      }));
-    });
-    socket.on('message', (data) => {
-      check(data, {
-        'message received': (d) => d.length > 0,
-      });
-    });
-    socket.setTimeout(() => socket.close(), 60000);
-  });
-  check(res, { 'ws status is 101': (r) => r && r.status === 101 });
-}
-```
-
-### 4.2 WebSocket 재연결 테스트
-
-| 테스트 케이스 | 절차 | 기대 결과 |
-|--------------|------|-----------|
-| **서버 강제 종료** | 채팅 중 WAS 프로세스 kill | 클라이언트 5초 이내 재연결, 누락 메시지 fetch 성공 |
-| **ALB 가중치 전환** | 채팅 중 가중치 100→0 전환 | 기존 연결 유지, 신규 연결만 새 TG로 이동 |
-| **인스턴스 교체** | ASG에서 인스턴스 1대 terminate | 재연결 후 메시지 정상 수신, Redis Pub/Sub 경유 전파 확인 |
-| **네트워크 단절** | 클라이언트 네트워크 30초 끊김 | 재연결 후 `lastMessageId` 기반 갭 메시지 fetch 성공 |
-
-### 4.3 Dev 환경 리허설 체크리스트
-
-Phase 0~4 전체 절차를 Dev 환경에서 최소 **2회 리허설**한다. 리허설 시 아래 항목을 기록한다.
-
-| 항목 | 기록 내용 |
-|------|-----------|
-| 각 Phase 소요 시간 | 예: Phase 1 Cutover = 28초 |
-| 발생한 이슈 | 예: RDS Security Group 인바운드 누락 |
-| 롤백 테스트 결과 | 예: Nginx 원복 1.2초, ALB 가중치 원복 4초 |
-| k6 부하 테스트 결과 | P50/P95/P99 레이턴시, 에러율, 처리량 |
-
----
-
-## 5. 롤백 계획 (Rollback Plan)
-
-### 5.1 Phase별 롤백 매트릭스
-
-| Phase | 트리거 조건 | 롤백 행동 | 소요 시간 | 데이터 영향 |
-|-------|------------|-----------|-----------|-------------|
-| **Phase 1** (Data) | RDS 연결 실패, P99 > 50ms | `application.yml` → localhost, WAS 재시작 | ~30초 | RDS 데이터는 보존, localhost DB를 다시 primary로 사용 |
-| **Phase 2** (Bridge) | Nginx→ALB 경유 시 에러 발생 | Nginx upstream → `127.0.0.1:8080`, reload | ~1초 | 없음 |
-| **Phase 3** (Canary) | 5xx > 1% 또는 P99 > 500ms | ALB 가중치를 이전 단계로 원복 | ~5초 | 없음 (Source of Truth = RDS 단일) |
-| **Phase 4** (DNS) | ALB 접근 불가 | Route53 레코드를 기존 EIP로 원복 (TTL 60초) | ~60초 | 없음 (기존 서버 standby 유지) |
-
-### 5.2 전체 롤백 (Worst Case)
-
-만약 신규 환경 전체에 치명적 이슈가 발생하여 전면 원복이 필요한 경우:
-
-```
-1. ALB 가중치를 Legacy:100, New:0으로 변경          (~5초)
-2. Nginx upstream을 127.0.0.1:8080으로 원복          (~1초)
-3. application.yml을 localhost DB/Redis로 원복        (~30초, WAS 재시작 필요)
-4. Route53을 기존 EIP로 원복 (Phase 4 이후인 경우)    (~60초 + TTL 전파)
-```
-
-총 소요 시간: **Phase 3까지 진행한 상태에서 약 2분 이내 전면 원복 가능.**
-
-### 5.3 롤백 판단 기준
-
-| 지표 | 정상 범위 | 경고 (Watch) | 위험 (Rollback) |
-|------|-----------|-------------|-----------------|
-| HTTP 5xx Rate | < 0.1% | 0.1% ~ 1% | > 1% |
-| P99 Latency | < 200ms | 200ms ~ 500ms | > 500ms |
-| ASG Unhealthy Instances | 0 | 1 | ≥ 2 |
-| WebSocket 재연결 실패율 | < 1% | 1% ~ 5% | > 5% |
-| Error Log Rate | baseline | 2x baseline | 3x baseline |
-
-**경고(Watch)** 단계에서는 15분간 추가 관찰 후 판단하고, **위험(Rollback)** 단계에서는 즉시 롤백을 실행한다.
-
----
-
-## Appendix: 마이그레이션 타임라인 요약
-
-```
-D-7 ~ D-3  ┃ Phase 0: 인프라 프로비저닝 + 코드 준비 + 리허설
-           ┃
-D-2        ┃ Phase 1: 데이터 계층 전환 (localhost → RDS/ElastiCache)
-           ┃          └─ 검증: k6 500 QPS, 레이턴시 베이스라인
-           ┃
-D-1        ┃ Phase 2: Nginx 브릿지 연결 (Nginx → ALB)
-           ┃          └─ 검증: E2E 테스트, k6 1000 QPS
-           ┃
-D-Day      ┃ Phase 3: Canary 트래픽 전환 (10% → 30% → 50% → 100%)
-           ┃          └─ 검증: 각 단계 30분 관찰, k6 병행
-           ┃
-D+1 ~ D+3  ┃ Phase 4: DNS 전환 + Nginx 브릿지 제거 + 정리
-           ┃
-D+7        ┃ 기존 서버 최종 종료 (AMI 백업 보관)
-```
-
----
-
-> **Note**: 본 문서는 Living Document로서, 리허설 결과와 팀 리뷰를 반영하여 지속적으로 업데이트한다. 각 Phase 실행 전 반드시 최신 버전을 확인할 것.
+## 13. 롤백 전략
+
+롤백은 기술보다 판단 기준이 중요하다. 전환 단계별 롤백 스위치를 분리해 명확히 한다.
+
+### 13.1 Phase 2(Upstream) 롤백
+
+Nginx upstream을 레거시 100%로 변경 후 nginx -s reload
+
+반영: 수 초 내
+
+### 13.2 Phase 3~4(ALB) 롤백
+
+ALB Target Group 가중치로 회귀
+
+예: TG-Legacy 100 / TG-New 0
+
+반영: 수 초 내 (DNS 캐싱과 무관)
+
+롤백의 원칙   
+DNS 롤백은 느리고 예측 불가하므로, 롤백 스위치는 항상 프록시/LB 계층에 둔다. 본 계획에서는 Phase 2는 Nginx, Phase 3 이후는 ALB가 그 역할을 맡는다.
+
+## 14. 체크리스트
+
+### 14.1 사전 준비
+
+- 신규 환경 /health, /ready 엔드포인트 준비 및 실제 의존성 포함
+- 응답 헤더 X-Backend-Env 로 레거시/신규 구분 가능
+- 세션/캐시 미사용 상태 확인, 파일스토리지 외부화 여부 확인
+- 현재 잡/컨슈머 동시 실행 항목은 미정의 상태. 도입 시(락/분리/리더 선출/Feature flag)로 전환 리스크 통제
+- Grafana/CloudWatch에서 레거시 vs 신규 비교 가능
+- 전환/롤백 스위치가 Phase 2는 Nginx, Phase 3 이후는 ALB 1곳으로 단일화되어 있는지 확인
+
+### 14.2 Phase 2: Upstream 카나리
+
+- 신규 warm-up 수행 (GET only)
+- readiness 체크 연속 성공 확인
+- 에러율/지연 기준선(Baseline) 확보
+- Upstream 가중치 단계적 변경 + 각 단계 관측
+- 장애 기준 초과 시 즉시 nginx reload 롤백
+
+### 14.3 Phase 3: ALB 고정 + 최종 구조 검증
+
+- ALB 생성 + HTTPS 리스너 + ACM 인증서
+- TG-Legacy에 기존 EC2 등록 및 헬스체크 통과
+- TG-New에 신규 ASG 등록 및 헬스체크 통과
+- DNS 변경 (EC2 EIP → ALB) 저트래픽 시간에 1회 수행
+- TLS 경계/헤더 체인/퍼블릭 경계 동작 검증 완료
+
+### 14.4 전환 후
+
+- 30~60분 관측
+- 레거시 환경을 “바로 되돌릴 수 있는 상태”로 최소 24~72시간 유지
+- 안정화 후 레거시 단계적 제거
+
+이 문서는 DB 마이그레이션에서 역복제로 보장한 “즉시 롤백”과 같은 안전성 수준을 인프라 전환에서도 유지하기 위한 실행 계획이다. 다만 카나리 시작 시점을 앞당기기 위해 Upstream 방식을 1차 전략으로 채택하고, 최종 구조 검증과 운영 표준화는 DNS를 ALB로 고정한 이후에 완료한다.
