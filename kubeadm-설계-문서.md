@@ -6,7 +6,7 @@
 
 ### 1.1 4단계 Docker Compose의 한계
 
-4단계 Docker Compose 아키텍처는 MAU 30만명(피크 동접 18,000명)까지 성공적으로 서비스를 운영했습니다. 그러나 서비스가 수도권을 넘어 전국으로 확장되면서 다음과 같은 운영상의 한계에 직면했습니다.
+4단계 Docker Compose 아키텍처는 MAU 30만명(피크 동접 18,000명)까지 성공적으로 서비스를 운영했습니다. 그러나 서비스가 수도권을 넘어 전국으로 확장되면서 다음과 같은 운영상의 한계에 직면했습니다.ss
 
 | 문제 영역 | 4단계 한계 | 영향 |
 | --- | --- | --- |
@@ -90,6 +90,8 @@
     - 비용 최적화를 위한 노드 구성 유연성
 4. **단계적 전환 전략**: Kubeadm → EKS 마이그레이션 용이
     - Kubernetes 표준 준수로 향후 EKS 전환 시 워크로드 호환
+5. 벤더 종속성 :
+    1. 종속되지 않는 쿠버아담 
 
 ### 2.2 Kubeadm 도입으로 해결되는 문제
 
@@ -102,6 +104,10 @@
 | 수동 서비스 디스커버리 | Kubernetes Service/DNS | **동적 엔드포인트 관리** |
 
 ### 2.3 기대 효과 정량화
+
+배포 시간 단축 , 스케일링 시간 단축
+
+- 하자있게 Instance Refresh 스케일링 4대 컨테이너 교체하는게 아니라서
 
 | 지표 | 4단계 (Docker) | 5단계 (Kubeadm) | 개선율 |
 | --- | --- | --- | --- |
@@ -168,7 +174,7 @@
 
 - etcd는 Raft 합의 알고리즘 사용 → 과반수(quorum) 필요
 - 3대 구성 시 1대 장애에도 클러스터 정상 운영 가능  - 단일 마스터 노드의
-- 5대 구성은 현 규모에서 오버스펙으로 판단함.
+- 5대 구성은 99.9% slo 기준으로 오버스펙으로 판단함.
 
 ### 워커 노드 (Data Plane)
 
@@ -609,3 +615,176 @@ spec:
 
 ---
 
+## 6. 운영 전략
+
+### 6.1 Rolling Update 정책
+
+모든 Deployment에 Rolling Update 전략을 적용하여 무중단 배포를 보장합니다.
+
+```yaml
+# Deployment Strategy 설정
+spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%        # 최대 125% Pod 동시 운영
+      maxUnavailable: 0    # 항상 100% 가용성 유지
+
+```
+
+| 서비스 | maxSurge | maxUnavailable | 근거 |
+| --- | --- | --- | --- |
+| Main Server | 25% | 0 | 핵심 서비스, 무중단 필수 |
+| Web Server | 25% | 0 | 사용자 경험 직접 영향 |
+| Chat Server | 50% | 0 | WebSocket 재연결 최소화 |
+| Notification | 50% | 25% | 비동기, 일시적 지연 허용 |
+| Search Server | 25% | 0 | 검색 기능 가용성 |
+| AI Server | 50% | 25% | 비동기, 일시적 지연 허용 |
+
+### 6.2 장애 시 재시작 정책
+
+### Pod Restart Policy
+
+```yaml
+spec:
+  restartPolicy: Always  # 모든 Pod에 적용
+
+```
+
+### Liveness/Readiness Probe 설정
+
+| 서비스 | Liveness 경로 | Readiness 경로 | 초기 지연 | 주기 |
+| --- | --- | --- | --- | --- |
+| Main Server | /api/health | /api/health | 60초 | 20초 |
+| Web Server | /health | /health | 30초 | 10초 |
+| Chat Server | /health | /health | 15초 | 10초 |
+| Notification | /api/health | /api/health | 60초 | 20초 |
+| Search Server | /api/health | /api/health | 60초 | 20초 |
+| AI Server | /health | /health | 30초 | 15초 |
+
+**Main Server Liveness 초기 지연 60초 이유:**
+
+- Spring Boot JVM 웜업 시간 필요 (30초~1분)
+- DB 커넥션 풀 초기화 시간 포함
+- 너무 짧으면 정상 기동 중 재시작 루프 발생
+
+### 6.3 Pod Disruption Budget (PDB)
+
+유지보수(노드 드레인) 시에도 최소 가용성을 보장합니다.
+
+```yaml
+# Main Server PDB
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: main-server-pdb
+  namespace: village
+spec:
+  minAvailable: 75%  # 최소 75% Pod 유지
+  selector:
+    matchLabels:
+      app: main-server
+
+```
+
+| 서비스 | minAvailable | 근거 |
+| --- | --- | --- |
+| Main Server | 75% | 핵심 서비스, 높은 가용성 |
+| Web Server | 66% | 2/3 이상 유지 |
+| Chat Server | 66% | WebSocket 연결 유지 |
+| Notification | 50% | 지연 허용 가능 |
+| Search Server | 50% | 지연 허용 가능 |
+| AI Server | 50% | 지연 허용 가능 |
+
+### 6.4 ArgoCD 활용 계획
+
+### GitOps 워크플로우
+
+```
+[GitOps 배포 흐름]
+
+Developer → Git Push → GitHub Repository
+                              │
+                              ▼
+                         ArgoCD Sync
+                              │
+                              ▼
+                      Kubernetes Cluster
+                              │
+                    ┌─────────┼─────────┐
+                    ▼         ▼         ▼
+              Deployment  Service  ConfigMap
+
+```
+
+### ArgoCD 프로젝트 구조
+
+```
+village-k8s-manifests/
+├── apps/
+│   ├── web-server/
+│   │   ├── deployment.yaml
+│   │   ├── service.yaml
+│   │   └── hpa.yaml
+│   ├── main-server/
+│   │   ├── deployment.yaml
+│   │   ├── service.yaml
+│   │   ├── hpa.yaml
+│   │   └── configmap.yaml
+│   ├── chat-server/
+│   ├── notification-server/
+│   ├── search-server/
+│   └── ai-server/
+├── base/
+│   ├── namespace.yaml
+│   ├── network-policy.yaml
+│   └── secrets.yaml
+└── argocd/
+    └── application.yaml
+
+```
+
+### ArgoCD Application 설정
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: village-production
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/village/k8s-manifests.git
+    targetRevision: main
+    path: apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: village
+  syncPolicy:
+    automated:
+      prune: true       # 삭제된 리소스 자동 정리
+      selfHeal: true    # Drift 자동 복구
+    syncOptions:
+    - CreateNamespace=true
+
+```
+
+### 6.5 Helm Chart 활용 계획
+
+### Chart 구조
+
+```
+village-helm/
+├── Chart.yaml
+├── values.yaml
+├── values-dev.yaml
+├── values-prod.yaml
+└── templates/
+    ├── deployment.yaml
+    ├── service.yaml
+    ├── hpa.yaml
+    ├── configmap.yaml
+    └── _helpers.tpl
+
+```
