@@ -141,115 +141,412 @@ MAU 100만, 피크 동접 60,000명 규모에서 Master HA(3대)를 구성하면
 
 ### 3.1 빌리지 서비스 구조
 
+우리 서비스는 MSA가 아니다. Spring Boot 모놀리스가 물품 CRUD, 그룹 관리, 인증, 채팅(WebSocket), 알림(WebSocket)을 모두 처리한다. 별도 마이크로서비스로 분리된 것은 Next.js(프론트엔드 SSR/CSR)와 FastAPI(AI 오케스트레이션)뿐이다.
+
 ```
-[빌리지 서비스 구조]
-├── Web Server (Next.js)
+[빌리지 서비스 구조 — 멀티모달 모놀리스]
+
+├── Next.js (Web Server)
 │   └── 프론트엔드 SSR/CSR, 정적 자산 서빙
-├── Main Server (Spring Boot)
-│   └── 물품 CRUD, 그룹 관리, 인증
-├── Chat Server (Node.js)
-│   └── WebSocket 1:1 채팅
-├── Notification Server (Spring Boot)
-│   └── 푸시 알림, 키워드 알림
-├── Search Server (Spring Boot + Elasticsearch)
-│   └── 물품 검색
-├── AI Server (FastAPI)
-│   ├── 비슷한 물품 추천 (Qdrant 벡터 검색)
-│   ├── 개인화 맞춤 물품 리스트
-│   ├── 이미지 분석 → 게시글 자동 작성
-│   └── 금액 추천 (모델 추론은 RunPod 호출)
 │
-├── Qdrant (벡터 DB) → 클러스터 내부 StatefulSet [V2 추가]
-├── RabbitMQ (메시지 브로커) → 클러스터 내부 StatefulSet [V2 추가]
-├── MySQL → RDS 외부화
-└── Redis → ElastiCache 외부화
+├── Spring Boot (WAS — 모놀리스)
+│   ├── 물품 CRUD, 그룹 관리, 인증 (REST)
+│   ├── 1:1 채팅 (WebSocket)
+│   └── 알림센터 (WebSocket)
+│
+├── FastAPI (AI Server)
+│   ├── 비슷한 물품 추천, 개인화 리스트
+│   ├── 이미지 분석 → 게시글 자동 작성, 금액 추천
+│   └── (모델 추론은 RunPod 호출, 로컬은 오케스트레이션만)
+│
+├── RabbitMQ (메시지 브로커)
+│   └── 비동기 메시지 전달
+│
+├── Qdrant (벡터 DB)
+│   └── 추천/검색용 벡터 저장 및 유사도 검색
+│
+└── MySQL → RDS 외부화 (클러스터 외부)
 ```
 
-### 3.2 노드 구성
+총 3개 애플리케이션 (Next.js, Spring Boot, FastAPI) + 2개 상태 저장 컴포넌트 (RabbitMQ, Qdrant). MySQL은 RDS이므로 클러스터 내 사이징 대상에서 제외한다.
 
-### 마스터 노드 (Control Plane)
+### 3.2 워크로드 성격 분류
+
+여기서 중요한 관점이 하나 있다. **같이 죽어도 되는 것끼리 묶고, 같이 죽으면 안 되는 것은 분리한다.** 진짜 경계는 서비스 이름이 아니라, **stateless request-serving plane**과 **stateful memory-sensitive plane**이다.
+
+| 컴포넌트 | 성격 | 스케일 방식 | 실패 시 영향 | 메모리 특성 |
+| --- | --- | --- | --- | --- |
+| Next.js | Stateless | Replica 증가 | 페이지 로딩 실패 | 예측 가능, 낮음 |
+| Spring Boot | Stateless (WebSocket 세션은 메모리) | Replica 증가 | 전체 서비스 중단 | JVM 힙 + 커넥션 풀 |
+| FastAPI | Stateless | Replica 증가 | AI 기능 불가 | 낮음 (오케스트레이션) |
+| RabbitMQ | **Stateful** | 수동/고정 | 비동기 메시지 유실 | Watermark 민감 |
+| Qdrant | **Stateful** | 벡터 수에 비례 | 추천/검색 불가 | 벡터 수 × 차원 × 4B × 1.5 |
+
+Next.js, Spring Boot, FastAPI는 공통적으로 stateless에 가깝고, HPA/rolling update/auto-healing의 대상이며, scale-out 방향이 "replica 증가"다. 반면 RabbitMQ는 메모리 watermark가 중요한 stateful 워크로드이고, Qdrant는 벡터 수와 차원에 따라 메모리 사용량이 결정되는 메모리 집약 워크로드다.
+
+이 둘을 app 노드와 섞으면, **node memory pressure가 생겼을 때 app과 data가 함께 흔들린다.** kubelet은 메모리 압박 시 Pod를 선제적으로 종료(eviction)할 수 있고, OOM이 먼저 오면 kernel OOM killer가 개입한다. 그래서 기본 배치는 **control-plane / app / data 3계층**으로 시작한다.
+
+---
+
+## 4. 네임스페이스 설계
+
+### 4.1 왜 서비스 이름이 아니라 운영 경계로 나누는가
+
+네임스페이스를 설계할 때 가장 먼저 떠오르는 방식은 서비스 이름 기준 분리다. `village-auth`, `village-chat`, `village-notification` 식으로 나누는 것이다. 하지만 우리 서비스는 MSA가 아니다. Spring Boot 모놀리스가 인증, 채팅, 알림을 모두 처리한다. 기능은 구분될 수 있어도, 실제로는 같은 릴리즈 안에서 함께 움직이고 같은 파이프라인을 탄다. 서비스별 네임스페이스 분리는 운영 복잡도만 늘리고 실질적인 격리 효과는 없다.
+
+네임스페이스로 할 수 있는 것은 크게 네 가지다.
+
+**1) 배포 경계**: 같은 네임스페이스 안의 리소스는 같은 ArgoCD Application으로 관리할 수 있다. 배포 단위가 곧 네임스페이스 단위가 된다. 앱만 수정해서 배포해야 하는데 RabbitMQ 설정이 같은 배포 범위 안에 있으면, 단순한 앱 릴리즈가 stateful 컴포넌트의 재적용 위험까지 가져온다.
+
+**2) 권한 경계**: RBAC은 네임스페이스 단위로 적용된다. 앱 배포를 수행하는 CI/CD 서비스 어카운트가 데이터 계층의 Secret(DB 비밀번호, RabbitMQ 인증정보)까지 접근할 수 있으면 안 된다.
+
+**3) 리소스 정책 경계**: ResourceQuota, LimitRange, NetworkPolicy는 네임스페이스 단위로 적용된다. Stateless 앱은 HPA로 탄력적으로 확장되어야 하지만, RabbitMQ는 보수적인 자원 설정이 필요하다. 같은 정책 공간에 두면 한쪽에 맞추면 다른 쪽이 어긋난다.
+
+**4) 운영 절차 경계**: 앱 Pod는 재시작과 롤링 업데이트에 유연하지만, RabbitMQ는 재시작 순서와 디스크 상태를 고려해야 한다. 모니터링 도구는 장애 시 가장 먼저 확인해야 할 대상이므로, 사용자 서비스와 같은 경계에 섞으면 안 된다.
+
+### 4.2 네임스페이스 구조
+
+이 네 가지 기준을 적용하면, 네임스페이스는 **앱 / 데이터 / 외부 진입점 / 운영 도구** 4개로 나뉜다.
+
+| 네임스페이스 | 포함 리소스 | 분리 이유 |
+| --- | --- | --- |
+| **village-app** | Next.js, Spring Boot, FastAPI Deployment/Service/HPA | 같은 릴리즈 흐름, 같은 배포 파이프라인, stateless 운영 전략 |
+| **village-data** | RabbitMQ StatefulSet, Qdrant StatefulSet | 배포 주기가 다르고, 재시작 영향이 크며, 스토리지/백업 절차가 별도 |
+| **village-edge** | ingress-nginx, cert-manager | TLS 인증서, 라우팅 정책은 앱 코드와 무관한 별도 책임 |
+| **village-ops** | ArgoCD, Prometheus, Grafana, Loki, metrics-server | 운영 도구는 사용자 트래픽을 처리하지 않지만, 장애 분석에 필수 |
+
+**실제 운영에서 이 분리가 효과를 발휘하는 사례:**
+
+ArgoCD로 앱을 배포할 때, `village-app`에 대한 Application과 `village-data`에 대한 Application을 별도로 구성한다. Spring Boot 코드를 수정해서 배포할 때 RabbitMQ StatefulSet이 재적용되는 일이 없다. 반대로 RabbitMQ 설정을 변경할 때도 앱 Deployment가 영향받지 않는다.
+
+노드 드레인 시, `village-data`의 PDB는 RabbitMQ quorum을 보호하는 설정이고, `village-app`의 PDB는 최소 가용 replica를 보장하는 설정이다. 같은 네임스페이스에 있으면 이 정책을 서로 다르게 적용하기 어렵다.
+
+---
+
+## 5. 리소스 계산: 실측에서 시작한다
+
+### 5.1 실측 데이터가 출발점이다
+
+리소스 산정에서 가장 위험한 것은 "대충 이 정도면 되겠지"라는 감이다. 우리에게는 실측 데이터가 있다.
+
+**실험 환경 (2 CPU / 4GB RAM EC2)**
+
+- 트래픽 유입 전, OS 제외 초기 메모리 사용량: 약 1.2GB
+- MySQL: 444MB (Buffer Pool 128MB 포함, 순수 오버헤드 약 350MB)
+- Spring Boot WAS: 566MB
+
+MySQL은 RDS로 빠지므로, 클러스터 안에서 가장 믿을 수 있는 하한은 **Spring Boot 566MB idle**이다.
+
+그런데 이 숫자에서 바로 limit를 정하면 안 된다. idle RSS는 "살아있다"의 숫자이고, request는 "실서비스에서 안정적으로 돌린다"의 숫자다. Spring Boot의 경우 JVM 힙, JDBC 커넥션 풀, JSON 직렬화, WebSocket 세션 증가를 감안해야 한다.
+
+**566MB × 1.8 ≈ 1GiB**
+
+이건 감이 아니라, 실측 idle에 startup 후 steady-state 여유를 얹은 값이다.
+
+### 5.2 컴포넌트별 리소스 산정
+
+| 컴포넌트 | CPU request | Memory request | CPU limit | Memory limit | 산정 근거 |
+| --- | --- | --- | --- | --- | --- |
+| **Spring Boot** | 750m | 1Gi | 2000m | 2Gi | 실측 566MB idle × 1.8, JVM 힙 + 커넥션 풀 + WebSocket 세션 |
+| **Next.js** | 300m | 512Mi | 1000m | 1Gi | SSR은 CPU보다 메모리, Node.js 기본 힙 ~300MB + SSR 버퍼 |
+| **FastAPI** | 300m | 512Mi | 1000m | 1Gi | 오케스트레이션만 수행, 모델 추론은 RunPod |
+| **RabbitMQ** | 250m | 1Gi | 500m | 1.5Gi | 공식 권장: 컨테이너 환경에서 absolute threshold 사용, 최소 256Mi 여유 |
+| **Qdrant** | 500m | 2Gi | 1000m | 4Gi | 768d 기준 10만 벡터 ~0.43Gi, 초기 여유 포함 |
+| **Ingress Controller** | 100m | 128Mi | 200m | 256Mi | Nginx ingress 기본 요구량 |
+
+### 5.3 최소 Replica 수 산정
+
+Pod 수를 정하기 전에, 먼저 각 컴포넌트의 특성을 고려해야 한다.
+
+**Spring Boot (3 Replicas)**
+
+핵심 서비스이므로 단일 Pod 장애 시에도 서비스가 유지되어야 한다. MAU 100만 기준 피크 RPS 3,000 중 REST + WebSocket이 차지하는 비율이 약 70%라고 보면 2,100 RPS. Pod당 처리량을 500 RPS로 잡으면 4.2 → 5개가 필요하지만, 이건 피크 시점이다. **최소 replica는 평시 기준으로 잡고, 피크는 HPA가 처리한다.** 평시(새벽~오전)는 피크의 30% 수준이므로 630 RPS → 2 Pod면 충분하지만, HA를 위해 **최소 3 Pod**. 1개가 죽어도 2개가 트래픽을 감당한다.
+
+**Next.js (2 Replicas)**
+
+SSR 요청은 전체 트래픽의 약 25%. 평시 225 RPS → Pod당 300 RPS 처리 가능하면 1 Pod로도 되지만, HA를 위해 **최소 2 Pod**. Next.js의 cold start는 5~10초 수준으로 빠르므로, 1 Pod 장애 시 auto-healing으로 빠르게 복구된다.
+
+**FastAPI (2 Replicas)**
+
+AI 오케스트레이션은 RunPod 호출 대기가 대부분이라 CPU 부하가 낮다. 하지만 멀티모달 기능(이미지 분석 → 자동 게시글 작성)이 UX 경로에 있으므로 완전히 죽으면 사용자 경험에 직접 영향을 준다. **최소 2 Pod**.
+
+**RabbitMQ (3 Replicas)**
+
+프로덕션에서 quorum queue를 쓰려면 3노드가 필요하다. 이건 자원 때문이 아니라 **구조 때문에 3개**다.
+
+**Qdrant (1 Replica)**
+
+초기에는 벡터 수가 10만 미만이므로 single replica로 시작한다. snapshot 백업 전략으로 데이터를 보호하고, 벡터가 70만을 넘어가면 replica 또는 별도 노드 풀 분리를 검토한다.
+
+**Ingress Controller (2 Replicas)**
+
+외부 트래픽 진입점이므로 단일 장애점이면 안 된다. **최소 2 Pod**.
+
+### 5.4 전체 리소스 합산
+
+**App plane baseline (최소 운영 상태)**
+
+| 컴포넌트 | Replicas | CPU request 합계 | Memory request 합계 |
+| --- | --- | --- | --- |
+| Spring Boot | 3 | 2,250m | 3Gi |
+| Next.js | 2 | 600m | 1Gi |
+| FastAPI | 2 | 600m | 1Gi |
+| Ingress | 2 | 200m | 256Mi |
+| **App 합계** | **9** | **3,650m (3.65 vCPU)** | **5,256Mi (~5.25Gi)** |
+
+**Data plane baseline**
+
+| 컴포넌트 | Replicas | CPU request 합계 | Memory request 합계 |
+| --- | --- | --- | --- |
+| RabbitMQ | 3 | 750m | 3Gi |
+| Qdrant | 1 | 500m | 2Gi |
+| **Data 합계** | **4** | **1,250m (1.25 vCPU)** | **5Gi** |
+
+**전체 baseline: 13 Pods, CPU 4.9 vCPU, Memory 10.25Gi**
+
+이전 문서의 "최소 11개 Pod에 7.5 CPU, 15Gi"와 비교하면 상당히 줄었다. 이유는 두 가지다. 첫째, MSA가 아닌 모놀리스 구조를 반영하여 Chat Server, Notification Server, Search Server가 별도 Deployment로 존재하지 않는다. 둘째, 실측 기반으로 request를 산정하여 과도한 할당을 줄였다.
+
+---
+
+## 6. 노드 사이징: allocatable이 진짜 숫자다
+
+### 6.1 Raw spec이 아니라 allocatable을 봐야 한다
+
+Kubernetes 스케줄러는 노드의 raw spec이 아니라 **allocatable** 기준으로 Pod를 배치한다. kubelet, OS 데몬, kube-proxy, CNI 에이전트 등이 자원을 예약하기 때문이다.
+
+self-managed kubeadm에는 AWS처럼 "이만큼 예약"이라는 고정 공식이 없다. 여기서는 GKE가 공개한 reservation 공식을 planning proxy로 쓴다. 보수적이지만, 계획 단계에서 안전한 추정치를 제공한다.
+
+**GKE 기준 allocatable 추정:**
+
+| 노드 raw spec | Allocatable CPU | Allocatable Memory | 비고 |
+| --- | --- | --- | --- |
+| 2 vCPU / 4Gi | ~1.93 vCPU | ~2.9Gi | kubelet/OS 예약 후 |
+| 2 vCPU / 8Gi | ~1.93 vCPU | ~6.1Gi |  |
+| 4 vCPU / 16Gi | ~3.92 vCPU | ~13.3Gi |  |
+
+이게 중요한 이유는, **작은 노드를 여러 개 두면 kubelet/OS/eviction reserve가 노드마다 중복**되기 때문이다. 2 × medium(4Gi)은 allocatable memory 합계 5.8Gi지만, 1 × large(8Gi)는 6.1Gi다. 같은 돈인데 큰 노드 하나가 allocatable memory가 더 남는다.
+
+### 6.2 인스턴스 타입 비교: 서울 리전 기준
+
+가격은 AWS 서울 리전(ap-northeast-2) 온디맨드 Linux 기준이다.
+
+| 인스턴스 | vCPU | Memory | 월 비용 (USD) | 특성 |
+| --- | --- | --- | --- | --- |
+| **t3.medium** | 2 | 4Gi | ~$37.96 | Burstable, credit 기반 |
+| **t3.large** | 2 | 8Gi | ~$75.92 | Burstable, credit 기반 |
+| **t3.xlarge** | 4 | 16Gi | ~$151.84 | Burstable, credit 기반 |
+| **m7i-flex.large** | 2 | 8Gi | ~$85.93 | 95% CPU 시간 보장, credit 아님 |
+| **m7i.large** | 2 | 8Gi | ~$90.45 | 전용 CPU, 예측 가능 |
+| **m7i.xlarge** | 4 | 16Gi | ~$180.89 | 전용 CPU |
+| **c7i.large** | 2 | 4Gi | ~$73.58 | Compute-optimized, 메모리 적음 |
+| **c7i.xlarge** | 4 | 8Gi | ~$147.17 | Compute-optimized |
+
+### 6.3 인스턴스 계열 선택 논리
+
+**T3 시리즈**
+
+싸다. 하지만 burst/credit 모델이라서 sustained high CPU가 길어지면 비용과 성능 예측이 흐려진다. AWS도 T3를 "moderate CPU with temporary spikes" 용도로 설명한다. 피크 시간대에 CPU가 지속적으로 높아지는 우리 서비스의 app pool 기본 선택지로는 애매하다. 단, 새벽 시간대 트래픽이 거의 없는 특성을 고려하면 credit이 충분히 축적되므로 budget-first 대안으로는 고려할 수 있다.
+
+**M7i-flex 시리즈**
+
+app pool에 가장 먼저 보는 계열이다. 우리 app plane은 완전한 CPU-bound가 아니고, Spring/WebSocket/SSR/FastAPI orchestration처럼 **메모리 바닥이 있는 general-purpose workload**다. M7i-flex는 T3처럼 credit billing이 아니면서도, "항상 CPU 100%를 꽉 쓰지 않는" 워크로드에 맞게 설계되어 full CPU를 95% 시간 동안 낼 수 있다.
+
+**M7i 시리즈**
+
+control-plane이나 RabbitMQ처럼 더 예측 가능해야 하는 계층에 적합하다. M7i-flex 대비 월 ~$4.52/노드 차이. control-plane과 stateful data 노드에서는 그 차이를 내는 편이 낫다.
+
+**C7i 시리즈**
+
+지금은 아니다. c7i.large는 t3.large보다 거의 안 싼데 메모리가 절반(4Gi vs 8Gi)이다. 서울 기준 c7i.large $73.58, t3.large $75.92로 월 $2 차이. 우리 서비스는 노드 선택에서 memory-to-vCPU ratio가 더 중요하다. Spring Boot Pod 하나가 1Gi request인 상황에서 4Gi raw / 2.9Gi allocatable 노드는 너무 빡빡하다. C는 지금 false economy다.
+
+### 6.4 medium vs large vs xlarge 비교
+
+**2 × t3.medium vs 1 × t3.large**
+
+가격이 정확히 같다: $75.92/월.
+
+- 2 × medium → allocatable memory 2.9 × 2 = **5.8Gi**
+- 1 × large → allocatable memory **6.1Gi**
+
+같은 돈인데 큰 노드 하나가 allocatable이 더 남는다. 반대로 medium 두 개는 failure domain이 2개로 늘어나는 장점이 있다. 하지만 우리 워크로드는 Spring Boot 1Gi + 다른 Pod들이 한 노드에 들어가야 하므로, 2.9Gi allocatable인 medium은 너무 빡빡하다. **medium은 main pool에 부적합.**
+
+**2 × m7i-flex.large vs 1 × m7i-flex.xlarge**
+
+가격이 거의 같다: ~$171.86 vs ~$171.78/월.
+
+- 2 × large → allocatable memory **12.2Gi**, CPU **3.86 vCPU**
+- 1 × xlarge → allocatable memory **13.3Gi**, CPU **3.92 vCPU**
+
+큰 노드 하나가 메모리는 조금 더 효율적이다. 하지만 두 large는 **HA와 autoscaling agility**가 더 좋다. 노드 하나가 죽어도 나머지 하나가 버틴다. 그래서 결론은:
+
+- **replica가 많은 app plane → many large** (HA와 scale-down 민첩성)
+- **단일 memory-heavy pod가 중요한 경우 → xlarge** (한 노드의 allocatable을 키우는 이득)
+
+---
+
+## 7. 노드 그룹 설계
+
+### 7.1 분리 원칙: 실패 모드가 다른 계층만 분리한다
+
+노드 그룹을 서비스마다 나누면 bin-packing 효율이 떨어지고, idle cost가 올라가고, ASG/affinity 규칙이 복잡해진다. 분리는 **failure mode가 다른 계층에만** 해야 한다.
+
+**분리해서 얻는 것:**
+
+- **가용성**: app 노드의 spike가 RabbitMQ/Qdrant를 흔들지 않는다. Qdrant compaction이나 RabbitMQ memory alarm이 app latency에 전이되지 않는다.
+- **리소스 격리성**: memory-sensitive workload를 따로 두면 node pressure가 국소화된다.
+- **운영 단순성**: stateful과 stateless의 lifecycle이 다르다. app는 HPA/CA로, data는 주로 fixed capacity + 수동 확장으로 운영한다.
+
+**분리해서 잃는 것:**
+
+- bin-packing 효율 저하. 어떤 풀은 남고 어떤 풀은 찰 수 있다.
+- idle cost 증가.
+- ASG/node group/affinity 규칙 증가로 운영 복잡도 상승.
+
+이 트레이드오프를 감안하면, 분리할 경계는 **app ↔ data**, 그리고 나중에 **data ↔ vector**까지다.
+
+### 7.2 컨트롤 플레인
 
 | 항목 | 스펙 | 근거 |
 | --- | --- | --- |
-| 수량 | 3대 | 고가용성 (etcd quorum 유지) |
-| 인스턴스 타입 | t3.medium (2 vCPU, 4GB RAM) | API Server, etcd 워크로드 |
+| 수량 | 3대 | etcd Raft 합의: 과반수(quorum) 필요, 1대 장애 허용 |
+| 인스턴스 | m7i.large (2 vCPU, 8Gi) | etcd/API Server는 예측 가능한 성능 필요 → M7i |
 | 디스크 | gp3 50GB | etcd 데이터 저장 |
-| 가용영역 | ap-northeast-2a, 2b, 2c 분산 | AZ 장애 대비 |
+| 가용영역 | 2a, 2b, 2c 분산 | AZ 장애 대비 |
 
-**마스터 노드 3대 구성 이유:**
+5대는 99.9% SLO 기준으로 오버스펙이다. 2대 장애를 동시에 허용해야 할 시나리오가 아니라면 3대가 적정하다.
 
-- etcd는 Raft 합의 알고리즘 사용 → 과반수(quorum) 필요
-- 3대 구성 시 1대 장애에도 클러스터 정상 운영 가능  - 단일 마스터 노드의
-- 5대 구성은 99.9% slo 기준으로 오버스펙으로 판단함.
+### 7.3 App Node Group
 
-### 워커 노드 (Data Plane)
+| 항목 | 스펙 | 근거 |
+| --- | --- | --- |
+| 수량 | 최소 4대, 최대 8대 (ASG) | CPU 기준 노드 수 산정 (아래 계산) |
+| 인스턴스 | m7i-flex.large (2 vCPU, 8Gi) | General-purpose, credit 아닌 95% CPU 보장 |
 
-| 노드 그룹 | 수량 | 인스턴스 타입 | 용도 | 근거 |
-| --- | --- | --- | --- | --- |
-| **general** | 3대 | t3.xlarge (4 vCPU, 16GB) | Web, Main, Notification, Search,ai) | API 서버 워크로드 |
-| **realtime** | 2대 | t3.large (2 vCPU, 8GB) | Chat Server | WebSocket 연결 유지 특성 |
-| **stateful** | 1대 | t3.large (2 vCPU, 8GB) | Qdrant,RabbitMQ | I/O 대기 위주, Stateful 워크로드 격리 |
+**왜 4대인가**
 
-**노드 그룹 분리 이유:**
+App baseline request: CPU 3.65 vCPU, Memory 5.25Gi
 
-1. **general 그룹**: 일반 API 서버들은 유사한 리소스 패턴
-2. **realtime 그룹**: WebSocket 연결은 메모리 기반으로 별도 관리 필요
+m7i-flex.large 1대의 allocatable: ~1.93 vCPU, ~6.1Gi
 
-### 워커 노드 스펙 산정
+여분을 "항상 30% 남긴다" 식의 퍼센트로 잡는 것은 여기서 최적이 아니다. app plane에서 CPU headroom은 **HPA/CA 반응 지연을 버티는 운영점**으로 잡아야 한다. HPA는 새 Pod를 만들고, Cluster Autoscaler는 unschedulable Pod가 생긴 뒤 새 노드를 만든다. 둘 다 request 기반으로 움직인다. 그래서 **steady state에서 allocatable CPU의 60% 안쪽**을 목표로 둔다.
 
-**general 그룹 (3대 × t3.xlarge)**
+- CPU 기준 필요 노드: ceil(3.65 / (1.93 × 0.6)) = ceil(3.65 / 1.158) = **4대**
+- Memory 기준 필요 노드: ceil(5.25 / (6.1 × 0.7)) = ceil(5.25 / 4.27) = **2대**
 
-| 서비스 | Pod 수 | CPU 요청 | 메모리 요청 | 합계 |
-| --- | --- | --- | --- | --- |
-| Web Server | 3 | 500m × 3 | 1Gi × 3 | 1.5 CPU, 3Gi |
-| Main Server | 4 | 1000m × 4 | 2Gi × 4 | 4 CPU, 8Gi |
-| Notification | 2 | 500m × 2 | 1Gi × 2 | 1 CPU, 2Gi |
-| Search | 2 | 500m × 2 | 1Gi × 2 | 1 CPU, 2Gi |
-| **합계** | 11 | 7.5 CPU | 15Gi | - |
-|  |  |  |  |  |
-- 3대 × 4 vCPU = 12 vCPU (여유율 37%)
-- 3대 × 16GB = 48GB (여유율 68%)
+즉 app plane은 **CPU-driven**이고, 그래서 4 × large가 맞다. 4대의 총 allocatable은 약 7.72 vCPU / 24.4Gi. Baseline에서 CPU 약 47%, Memory 약 21%. 이건 "놀고 있다"가 아니라, Spring cold start + WebSocket reconnect + HPA/CA 반응 지연을 감안한 운영점으로 적당하다. **baseline부터 70~80%로 채우는 설계가 오히려 더 위험하다.** CA는 unschedulable Pod가 생겨야 반응하므로.
 
-**realtime 그룹 (2대 × t3.large)**
+**Next.js와 Spring Boot를 같은 pool에 두는 이유:**
 
-| 서비스 | Pod 수 | CPU 요청 | 메모리 요청 | 합계 |
-| --- | --- | --- | --- | --- |
-| Chat Server | 3 | 500m × 3 | 2Gi × 3 | 1.5 CPU, 6Gi |
-- 2대 × 2 vCPU = 4 vCPU (여유율 62%)
-- 2대 × 8GB = 16GB (여유율 62%
+둘 다 외부 요청을 처리하는 stateless serving tier다. 둘 다 replica 기반 scale-out이다. 굳이 따로 node group으로 나누면 capacity fragmentation만 늘어난다. 단, 같은 node group이라는 말이지, 한쪽 Pod가 한 노드에 몰리면 안 된다. **topologySpreadConstraints**로 zone/hostname 기준으로 퍼뜨린다.
 
-#### Pod Anti-Affinity 설정
+### 7.4 Data Node Group
 
-general 노드에 모든 Stateless 워크로드를 통합했으므로, 핵심 서비스는 같은 노드에 몰리지 않도록 분산 배치합니다.
+| 항목 | 스펙 | 근거 |
+| --- | --- | --- |
+| 수량 | 3대 고정 | RabbitMQ 3노드 quorum (자원이 아니라 구조 때문) |
+| 인스턴스 | m7i.large (2 vCPU, 8Gi) | Stateful 워크로드는 예측 가능한 성능 필요 → M7i |
 
-```
+Data baseline request: CPU 1.25 vCPU, Memory 5Gi
+
+자원만 보면 2노드도 가능하지만, RabbitMQ는 prod에서 3노드 quorum이 자연스럽다. 그래서 data pool은 **자원 때문에 3개가 아니라, 구조 때문에 3개**다.
+
+Data plane에서 memory headroom은 퍼센트가 아니라 **절대 envelope**로 잡아야 한다. RabbitMQ는 absolute memory threshold를 권장하고, 최소 256Mi는 항상 남겨두라고 한다. Qdrant working set + RabbitMQ watermark + node reserve가 한 노드에서 감당 가능한지가 핵심이다. 3노드 × 6.1Gi allocatable = 18.3Gi. Baseline 5Gi. 충분하다.
+
+**Qdrant 분리 기준:**
+
+Qdrant 공식 rough formula: `memory = vector_count × dimension × 4 bytes × 1.5`
+
+768차원 기준:
+
+- 10만 벡터 → ~0.43Gi
+- 30만 벡터 → ~1.29Gi
+- 70만 벡터 → ~3.0Gi
+- 100만 벡터 → ~4.29Gi
+
+70만~100만 벡터 구간에서 Qdrant는 "data pool 안에서 RabbitMQ와 같이 두기엔" 압박이 커진다. 이 시점부터 **vector pool = m7i.xlarge**로 분리한다. 단일 큰 Pod는 노드 수를 늘리는 것보다 한 노드의 allocatable을 키우는 것의 이득을 받는다.
+
+### 7.5 노드 배치 전략 (Affinity / Taint / TopologySpread)
+
+Kubernetes의 노드 배치 제어 수단은 세 가지다: **taint는 "막는 것"**, **affinity는 "가게 하는 것"**, **topology spread는 "퍼뜨리는 것"**.
+
+**App plane:**
+
+- Spring/Next/FastAPI → `nodeAffinity.required`로 app 노드만 보게 한다.
+- `topologySpreadConstraints`로 `topology.kubernetes.io/zone`, `kubernetes.io/hostname` 기준으로 퍼뜨린다.
+- hard anti-affinity를 남발하기보다 topology spread가 HA와 효율적 자원 활용에 더 유리하다.
+
+**Data plane:**
+
+- data 노드는 **taint**하고, data workload에만 **toleration**을 준다.
+- 단, toleration만으로는 "거기로 간다"가 보장되지 않는다. toleration은 스케줄을 허용할 뿐 보장하지 않으므로, **toleration + nodeAffinity(required)를 함께** 써야 한다.
+- RabbitMQ는 `podAntiAffinity.required`로 hostname 기준 분리한다 (3 Pod를 3노드에 1개씩).
+- Qdrant는 초기엔 data pool에서 돌리되, RabbitMQ와는 soft anti-affinity로 시작한다.
+
+```yaml
+# Spring Boot Deployment 예시
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: main-server
-  namespace: village
+  name: spring-boot
+  namespace: village-app
 spec:
-  replicas: 2
+  replicas: 3
+  selector:
+    matchLabels:
+      app: spring-boot
   template:
+    metadata:
+      labels:
+        app: spring-boot
     spec:
       affinity:
-        podAntiAffinity:
+        nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
-          - labelSelector:
-              matchLabels:
-                app: main-server
-            topologyKey: "kubernetes.io/hostname"
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-role
+                operator: In
+                values: ["app"]
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app: spring-boot
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: spring-boot
+      containers:
+      - name: spring-boot
+        image: village/spring-boot:v1.0.0
+        resources:
+          requests:
+            cpu: "750m"
+            memory: "1Gi"
+          limits:
+            cpu: "2000m"
+            memory: "2Gi"
+        ports:
+        - containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 20
 ```
 
-#### PriorityClass 설정
-
-general 노드에서 리소스 압박 시, 덜 중요한 Pod가 먼저 eviction되도록 우선순위를 부여합니다.
-
-| Priority | 서비스 | 값 |
-| --- | --- | --- |
-| critical | Main Server, Web Server | 1000 |
-| high | Chat Server, Search Server | 500 |
-| normal | Notification, AI Server | 100 |
+**Spring Boot Liveness 초기 지연 60초 이유:** JVM 웜업 시간(30초~1분) + DB 커넥션 풀 초기화. 너무 짧으면 정상 기동 중 재시작 루프가 발생한다. Next.js와 FastAPI는 cold start가 5~15초로 빠르므로 30초면 충분하고, auto-healing으로 빠르게 복구된다.
 
 ### Qdrant
 
@@ -264,7 +561,6 @@ RDS와 ElastiCache를 외부화한 이유는 데이터 손실이 비즈니스에
 | 데이터 | 손실 시 영향 | 복구 방법 | 외부화 필요성 |
 | --- | --- | --- | --- |
 | MySQL (물품, 유저) | 서비스 불가 | 백업 복원 외 방법 없음 | **높음 → RDS** |
-| Redis (세션, 캐시) | 일시적 불편 | 자동 재생성 | **중간 → ElastiCache** |
 | Qdrant (임베딩 벡터) | 추천 일시 중단 | 원본 데이터로 재임베딩 | **낮음 → 클러스터 내부** |
 
 ### Stateful 노드에 격리 배치하는 이유
@@ -422,140 +718,6 @@ spec:
 
 [외부 통신]
 Internet → ALB (Ingress) → Ingress Controller → Service → Pod
-
-```
-
----
-
-## 4. 배포 전략
-
-### 4.1 서비스별 Pod 배치 단위
-
-| 서비스 | Kubernetes 리소스 | Replica 수 | 노드 그룹 | 근거 |
-| --- | --- | --- | --- | --- |
-| Web Server | Deployment | 3 | general | Stateless, SSR 부하 분산 |
-| Main Server | Deployment | 4 | general | 핵심 API, 높은 가용성 |
-| Chat Server | Deployment | 3 | realtime | WebSocket Sticky Session |
-| Notification | Deployment | 2 | general | 알림 발송 (비동기) |
-| Search Server | Deployment | 2 | general | Elasticsearch 연동 |
-| AI Server | Deployment | 2 | general | RunPod 호출 (경량) |
-
-### 4.2 Replica 수 산정
-
-**Main Server (4 Replicas)**
-
-| 산정 항목 | 값 | 계산 |
-| --- | --- | --- |
-| 목표 RPS | 3,000 RPS | - |
-| Main Server 비율 | 60% | 물품 CRUD, 인증이 대부분 |
-| Main Server RPS | 1,800 RPS | 3,000 × 0.6 |
-| Pod당 처리량 | 500 RPS | 부하테스트 기준 |
-| 필요 Pod 수 | 3.6 → **4** | 1,800 / 500 (올림) |
-
-**Web Server (3 Replicas)**
-
-| 산정 항목 | 값 | 계산 |
-| --- | --- | --- |
-| 목표 RPS | 3,000 RPS | - |
-| Web Server 비율 | 25% | SSR 페이지 요청 |
-| Web Server RPS | 750 RPS | 3,000 × 0.25 |
-| Pod당 처리량 | 300 RPS | Next.js SSR 기준 |
-| 필요 Pod 수 | 2.5 → **3** | 750 / 300 (올림) |
-
-**Chat Server (3 Replicas)**
-
-| 산정 항목 | 값 | 계산 |
-| --- | --- | --- |
-| 피크 동시접속 | 60,000명 | - |
-| 채팅 사용률 | 10% | 활성 채팅 사용자 비율 |
-| 동시 채팅 연결 | 6,000 | 60,000 × 0.1 |
-| Pod당 연결 | 2,000 | WebSocket 연결 기준 |
-| 필요 Pod 수 | 3 | 6,000 / 2,000 |
-
-### 4.3 Node Affinity 설정
-
-각 서비스를 지정된 노드 그룹에 배치하기 위한 nodeSelector/affinity 설정:
-
-```yaml
-# Main Server Deployment 예시
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: main-server
-  namespace: village
-spec:
-  replicas: 4
-  selector:
-    matchLabels:
-      app: main-server
-  template:
-    metadata:
-      labels:
-        app: main-server
-    spec:
-      nodeSelector:
-        node-group: general
-      containers:
-      - name: main-server
-        image: village/main-server:v1.0.0
-        resources:
-          requests:
-            cpu: "1000m"
-            memory: "2Gi"
-          limits:
-            cpu: "2000m"
-            memory: "4Gi"
-        ports:
-        - containerPort: 8080
-        readinessProbe:
-          httpGet:
-            path: /api/health
-            port: 8080
-          initialDelaySeconds: 30
-          periodSeconds: 10
-        livenessProbe:
-          httpGet:
-            path: /api/health
-            port: 8080
-          initialDelaySeconds: 60
-          periodSeconds: 20
-
-```
-
-```yaml
-# Chat Server Deployment 예시
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: chat-server
-  namespace: village
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: chat-server
-  template:
-    metadata:
-      labels:
-        app: chat-server
-    spec:
-      nodeSelector:
-        node-group: realtime
-      containers:
-      - name: chat-server
-        image: village/chat-server:v1.0.0
-        resources:
-          requests:
-            cpu: "500m"
-            memory: "2Gi"
-          limits:
-            cpu: "1000m"
-            memory: "4Gi"
-        ports:
-        - containerPort: 3000
-        env:
-        - name: NODE_ENV
-          value: "production"
 
 ```
 
@@ -860,67 +1022,3 @@ spec:
 ```
 
 ### 6.5 Helm Chart 활용 계획
-
-### Chart 구조
-
-```
-village-helm/
-├── Chart.yaml
-├── values.yaml
-├── values-dev.yaml
-├── values-prod.yaml
-└── templates/
-    ├── deployment.yaml
-    ├── service.yaml
-    ├── hpa.yaml
-    ├── configmap.yaml
-    └── _helpers.tpl
-
-```
-
-### values.yaml 예시
-
-```yaml
-# values-prod.yaml
-global:
-  environment: production
-  imageRegistry: 123456789.dkr.ecr.ap-northeast-2.amazonaws.com
-
-mainServer:
-  replicaCount: 4
-  image:
-    repository: village/main-server
-    tag: v1.0.0
-  resources:
-    requests:
-      cpu: 1000m
-      memory: 2Gi
-    limits:
-      cpu: 2000m
-      memory: 4Gi
-  hpa:
-    enabled: true
-    minReplicas: 4
-    maxReplicas: 15
-    targetCPU: 70
-
-webServer:
-  replicaCount: 3
-  image:
-    repository: village/web-server
-    tag: v1.0.0
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
-
-chatServer:
-  replicaCount: 3
-  image:
-    repository: village/chat-server
-    tag: v1.0.0
-  nodeSelector:
-    node-group: realtime
-
-```
-
