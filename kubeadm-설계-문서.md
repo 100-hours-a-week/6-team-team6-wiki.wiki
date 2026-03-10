@@ -64,11 +64,6 @@
 
 ### 2.1 왜 Kubeadm인가? (vs EKS/GKE)
 
-- 파드 단위 스케줄링
-- 클러스터 네트워킹
-- 지능형 스케줄링
-- 벤더 종속성을 낮춤 - 표준화된 배포 파이프라인 구축
-
 | 비교 항목 | Kubeadm (Self-managed) | EKS (AWS Managed) |
 | --- | --- | --- |
 | **컨트롤 플레인 비용** | EC2 비용만 (월 ~10만원) | 클러스터당 월 $73 (~10만원) + EC2 |
@@ -77,21 +72,48 @@
 | **운영 부담** | 높음 (컨트롤 플레인 관리 필요) | 낮음 (AWS가 관리) |
 | **장애 복구** | 수동 대응 필요 | 자동 복구 |
 
-**Kubeadm 선택 이유:**
+#### 본 설계에서의 선택: Kubeadm
 
-1. **비용 효율성**: EKS 대비 컨트롤 플레인 비용 절감
-    - EKS: 클러스터당 월 $73 고정 비용
-    - Kubeadm: 마스터 노드 EC2 비용만 (t3.medium 월 ~5.5만원)
-2. **기술 역량 축적**: 팀 내 Kubernetes 운영 경험 축적
-    - Cloud 인프라 담당의 집중 학습 및 운영
-    - 향후 EKS 전환 시에도 내부 이해도 기반 최적화 가능
-3. **커스터마이징 자유도**: 서비스 특성에 맞는 세밀한 설정
-    - CNI, Ingress Controller, 모니터링 스택 자유 선택
-    - 비용 최적화를 위한 노드 구성 유연성
-4. **단계적 전환 전략**: Kubeadm → EKS 마이그레이션 용이
-    - Kubernetes 표준 준수로 향후 EKS 전환 시 워크로드 호환
-5. 벤더 종속성 :
-    1. 종속되지 않는 쿠버아담 
+본 프로젝트에서는 EKS가 아닌 Kubeadm으로 클러스터를 직접 구성합니다. 그 이유는 다음 두 가지입니다.
+
+**첫째, Kubernetes 내부 동작 원리를 직접 경험하기 위해서입니다.**
+
+EKS는 Control Plane을 AWS가 관리하기 때문에 사용자 입장에서는 블랙박스입니다. Kubeadm으로 직접 구성하면 다음을 실제로 경험할 수 있습니다:
+
+- API Server가 요청을 어떻게 인증/인가하는지
+- etcd에 클러스터 상태가 어떻게 저장되는지
+- Scheduler가 Pod를 어떤 기준으로 노드에 배치하는지
+- Controller Manager가 Desired State와 Current State를 어떻게 reconcile하는지
+- CNI(Calico)가 Pod 네트워크를 어떻게 구성하는지
+- 인증서 체계(PKI)가 컴포넌트 간 통신을 어떻게 보호하는지
+
+이러한 이해과정을 직접 경험 하며 장애 상황에서 문제의 레이어를 빠르게 판별할 수 있습니다.
+
+**둘째, EKS Control Plane 비용을 절감합니다.**
+
+| 항목 | Kubeadm | EKS |
+| --- | --- | --- |
+| Control Plane 비용 | Master EC2 비용만 (t3.medium: 월 ~5.5만원) | 클러스터당 월 $73 (~10만원) + Worker EC2 |
+| 월 차이 | - | 약 4.5만원 추가 |
+
+#### 실무 환경이라면: EKS
+
+실제 프로덕션 서비스라면 EKS를 선택할 것입니다.
+
+| 관점 | Kubeadm의 한계 | EKS의 이점 |
+| --- | --- | --- |
+| **Control Plane 가용성** | Master 단일 장애점(SPOF), 장애 시 수동 복구 5~30분 | AWS 관리형 HA, 자동 복구, 99.95% SLA |
+| **etcd 관리** | 백업/복구를 직접 운영, 데이터 손실 리스크 | AWS가 자동 관리 |
+| **K8s 버전 업그레이드** | kubeadm upgrade 직접 실행, 실패 시 롤백 어려움 | 콘솔 클릭 또는 API 호출로 관리형 업그레이드 |
+| **인증서 관리** | 수동 갱신 필요 (1년 만료), 누락 시 클러스터 중단 | AWS가 자동 관리 |
+| **운영 인력** | 인프라 전담 인력 필요 | DevOps 팀이 워크로드에 집중 가능 |
+
+MAU 100만, 피크 동접 60,000명 규모에서 Master HA(3대)를 구성하면 EKS 대비 오히려 비용이 비싸지며etcd 장애로 클러스터 전체 상태를 잃는 리스크는 비즈니스에 치명적입니다.
+
+| 구분 | 선택 | 이유 |
+| --- | --- | --- |
+| **본 설계** | Kubeadm | K8s 내부 구조 직접 경험, Control Plane 비용 절감 |
+| **실무 전환 시** | EKS | Control Plane HA 보장, 운영 부담 감소, AWS 생태계 통합 |
 
 ### 2.2 Kubeadm 도입으로 해결되는 문제
 
@@ -104,10 +126,6 @@
 | 수동 서비스 디스커버리 | Kubernetes Service/DNS | **동적 엔드포인트 관리** |
 
 ### 2.3 기대 효과 정량화
-
-배포 시간 단축 , 스케일링 시간 단축
-
-- 하자있게 Instance Refresh 스케일링 4대 컨테이너 교체하는게 아니라서
 
 | 지표 | 4단계 (Docker) | 5단계 (Kubeadm) | 개선율 |
 | --- | --- | --- | --- |
@@ -127,41 +145,29 @@
 [빌리지 서비스 구조]
 ├── Web Server (Next.js)
 │   └── 프론트엔드 SSR/CSR, 정적 자산 서빙
-│
 ├── Main Server (Spring Boot)
 │   └── 물품 CRUD, 그룹 관리, 인증
-│
 ├── Chat Server (Node.js)
 │   └── WebSocket 1:1 채팅
-│
 ├── Notification Server (Spring Boot)
 │   └── 푸시 알림, 키워드 알림
-│
 ├── Search Server (Spring Boot + Elasticsearch)
 │   └── 물품 검색
-│
 ├── AI Server (FastAPI)
-│   ├── 비슷한 물품 추천 (상세 페이지)
+│   ├── 비슷한 물품 추천 (Qdrant 벡터 검색)
 │   ├── 개인화 맞춤 물품 리스트
 │   ├── 이미지 분석 → 게시글 자동 작성
-│   └── 금액 추천
-│   └── (모델 추론은 RunPod 호출)
+│   └── 금액 추천 (모델 추론은 RunPod 호출)
 │
-└── MySQL → RDS 외부화 (클러스터 외부)
-
-총 6개 서비스 (DB 제외)
-
+├── Qdrant (벡터 DB) → 클러스터 내부 StatefulSet [V2 추가]
+├── RabbitMQ (메시지 브로커) → 클러스터 내부 StatefulSet [V2 추가]
+├── MySQL → RDS 외부화
+└── Redis → ElastiCache 외부화
 ```
 
 ### 3.2 노드 구성
 
 ### 마스터 노드 (Control Plane)
-
-- 단일 마스터 vs  멀티 마스터
-- 단일 마스터
-- 쿠버네티스 데이터 저장소 etcd의 분산합이ㅡ 알고리즘을 사용합니다..
-- 분산합의 알고리즘?
-    - 분산 시스템에서 합의를 이루어 리더를 선출해내는 알고리즘입니다.
 
 | 항목 | 스펙 | 근거 |
 | --- | --- | --- |
@@ -180,15 +186,14 @@
 
 | 노드 그룹 | 수량 | 인스턴스 타입 | 용도 | 근거 |
 | --- | --- | --- | --- | --- |
-| **general** | 3대 | t3.xlarge (4 vCPU, 16GB) | Web, Main, Notification, Search | API 서버 워크로드 |
+| **general** | 3대 | t3.xlarge (4 vCPU, 16GB) | Web, Main, Notification, Search,ai) | API 서버 워크로드 |
 | **realtime** | 2대 | t3.large (2 vCPU, 8GB) | Chat Server | WebSocket 연결 유지 특성 |
-| **ai** | 2대 | t3.large (2 vCPU, 8GB) | AI Server | RunPod 호출 대기 (CPU 경량) |
+| **stateful** | 1대 | t3.large (2 vCPU, 8GB) | Qdrant,RabbitMQ | I/O 대기 위주, Stateful 워크로드 격리 |
 
 **노드 그룹 분리 이유:**
 
 1. **general 그룹**: 일반 API 서버들은 유사한 리소스 패턴
 2. **realtime 그룹**: WebSocket 연결은 메모리 기반으로 별도 관리 필요
-3. **ai 그룹**: 모델 추론은 RunPod에서 처리, 로컬은 중개 역할
 
 ### 워커 노드 스펙 산정
 
@@ -201,6 +206,7 @@
 | Notification | 2 | 500m × 2 | 1Gi × 2 | 1 CPU, 2Gi |
 | Search | 2 | 500m × 2 | 1Gi × 2 | 1 CPU, 2Gi |
 | **합계** | 11 | 7.5 CPU | 15Gi | - |
+|  |  |  |  |  |
 - 3대 × 4 vCPU = 12 vCPU (여유율 37%)
 - 3대 × 16GB = 48GB (여유율 68%)
 
@@ -210,15 +216,71 @@
 | --- | --- | --- | --- | --- |
 | Chat Server | 3 | 500m × 3 | 2Gi × 3 | 1.5 CPU, 6Gi |
 - 2대 × 2 vCPU = 4 vCPU (여유율 62%)
-- 2대 × 8GB = 16GB (여유율 62%)
+- 2대 × 8GB = 16GB (여유율 62%
 
-**ai 그룹 (2대 × t3.large)**
+#### Pod Anti-Affinity 설정
 
-| 서비스 | Pod 수 | CPU 요청 | 메모리 요청 | 합계 |
-| --- | --- | --- | --- | --- |
-| AI Server | 2 | 500m × 2 | 1Gi × 2 | 1 CPU, 2Gi |
-- 2대 × 2 vCPU = 4 vCPU (여유율 75%)
-- 2대 × 8GB = 16GB (여유율 87%)
+general 노드에 모든 Stateless 워크로드를 통합했으므로, 핵심 서비스는 같은 노드에 몰리지 않도록 분산 배치합니다.
+
+```
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: main-server
+  namespace: village
+spec:
+  replicas: 2
+  template:
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: main-server
+            topologyKey: "kubernetes.io/hostname"
+```
+
+#### PriorityClass 설정
+
+general 노드에서 리소스 압박 시, 덜 중요한 Pod가 먼저 eviction되도록 우선순위를 부여합니다.
+
+| Priority | 서비스 | 값 |
+| --- | --- | --- |
+| critical | Main Server, Web Server | 1000 |
+| high | Chat Server, Search Server | 500 |
+| normal | Notification, AI Server | 100 |
+
+### Qdrant
+
+| 비교 항목 | 클러스터 내부 (StatefulSet) | 외부 (Qdrant Cloud) |
+| --- | --- | --- |
+| **비용** | PVC(EBS gp3) 비용만: 월 ~5,000원 | 유료 월 ~$35(~5만원)부터 |
+| **레이턴시** | 클러스터 내부 통신, < 1ms | 외부 네트워크 경유, 5~20ms |
+| **운영 부담** | 직접 관리 (백업, 버전 업그레이드) | 관리형, 자동 백업 |
+
+RDS와 ElastiCache를 외부화한 이유는 데이터 손실이 비즈니스에 치명적이기 때문입니다. Qdrant의 임베딩 벡터는 원본 데이터(물품 텍스트/이미지)와 모델이 있으면 재생성 가능합니다
+
+| 데이터 | 손실 시 영향 | 복구 방법 | 외부화 필요성 |
+| --- | --- | --- | --- |
+| MySQL (물품, 유저) | 서비스 불가 | 백업 복원 외 방법 없음 | **높음 → RDS** |
+| Redis (세션, 캐시) | 일시적 불편 | 자동 재생성 | **중간 → ElastiCache** |
+| Qdrant (임베딩 벡터) | 추천 일시 중단 | 원본 데이터로 재임베딩 | **낮음 → 클러스터 내부** |
+
+### Stateful 노드에 격리 배치하는 이유
+
+Qdrant를 general 노드에 같이 배치하면 다음 문제가 발생합니다:
+
+- **Cluster Autoscaler 충돌**: CA가 노드 축소 시 PVC(EBS)가 특정 AZ에 묶여 있어 재스케줄링 불가
+- **노드 drain 시 다운타임**: PVC detach → 새 노드에서 attach → 기동에 1~3분 소요
+- **피크 시 리소스 경합**: HPA가 Pod를 늘릴 때 Qdrant의 벡터 캐시가 디스크로 밀려남
+
+따라서 Stateful 전용 노드(고정, CA 대상 제외)에 격리 배치합니다.
+
+### 백업 전략
+
+- Qdrant Snapshot API로 스냅샷 생성 (CronJob, 주 1회) → S3 업로드
+- 장애 시: 스냅샷 복원 or 전체 재임베딩 (물품 10만 건 기준 약 2~3시간)
 
 ### 3.3 네트워크 설정
 
@@ -292,15 +354,42 @@ Kubernetes에서 Pod 간 네트워크 통신을 담당하는 플러그인입니�
 | **서비스 메시 내장** | mTLS, 트래픽 분할 등 서비스 메시 기능 없음 | 필요 시 Istio/Linkerd 별도 도입 (현재 규모에서는 불필요) |
 | **멀티 클러스터 연결** | Cluster Mesh 같은 간편한 멀티 클러스터 연결 없음 | 6단계 EKS 전환 시 AWS VPC Peering 또는 Cilium 전환으로 해결 |
 
-### 네트워크 CIDR 설계
+### Calico NetworkPolicy 설계
 
-| 네트워크 | CIDR | 용도 |
-| --- | --- | --- |
-| VPC | 10.0.0.0/16 | 전체 네트워크 |
-| Pod Network | 192.168.0.0/16 | Pod 간 통신 |
-| Service Network | 10.96.0.0/12 | Kubernetes Service |
-| Public Subnet | 10.0.1.0/24, 10.0.2.0/24, 10.0.3.0/24 | 마스터/워커 노드 (AZ별) |
-| Private Subnet | 10.0.11.0/24, 10.0.12.0/24, 10.0.13.0/24 | RDS, 내부 리소스 (AZ별) |
+#### 설계 원칙: Default Deny → 필요한 통신만 Whitelist 허용
+
+Kubernetes 기본 동작은 모든 Pod 간 통신 허용입니다. 한 서비스가 침해되면 다른 서비스로의 lateral movement(횡이동)가 가능합니다. Default Deny로 잠그고 필요한 통신만 명시적으로 허용합니다.
+
+```
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: village
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+```
+
+#### 서비스 간 통신 허용 매트릭스
+
+| 출발 → 도착 | Web | Main | Chat | Noti | Search | AI | Qdrant | RabbitMQ | RDS | Redis | 외부 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Ingress Controller** | ✅ | ✅ | ✅ | ✗ | ✗ | ✅ | ✗ | ✗ | - | - | - |
+| **Web Server** | - | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **Main Server** | ✗ | - | ✗ | ✅ | ✗ | ✗ | ✗ | ✗ | ✅ | ✅ | ✗ |
+| **Chat Server** | ✗ | ✅ | - | ✗ | ✗ | ✗ | ✗ | ✅ | ✗ | ✅ | ✗ |
+| **Notification** | ✗ | ✗ | ✗ | - | ✗ | ✗ | ✗ | ✗ | ✗ | ✅ | ✅(FCM) |
+| **Search Server** | ✗ | ✗ | ✗ | ✗ | - | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **AI Server** | ✗ | ✗ | ✗ | ✗ | ✗ | - | ✅ | ✗ | ✅ | ✗ | ✅(RunPod) |
+
+**트레이드오프:**
+
+- 얻는 것: 공격 표면 최소화, lateral movement 제한, 명시적 보안 경계
+- 잃는 것: 운영 복잡도 증가 (새 서비스/통신 경로 변경 시 정책 수정 필요), 디버깅 난이도 상승 (DNS port 53 허용 빼먹기 빈번), L3-L4 한계
+- 완화: 모든 정책에 DNS 허용 기본 포함, ArgoCD로 GitOps 관리, L7 제어는 Ingress annotation으로 보완
 
 ### 노드 간 통신 방식
 
@@ -349,7 +438,7 @@ Internet → ALB (Ingress) → Ingress Controller → Service → Pod
 | Chat Server | Deployment | 3 | realtime | WebSocket Sticky Session |
 | Notification | Deployment | 2 | general | 알림 발송 (비동기) |
 | Search Server | Deployment | 2 | general | Elasticsearch 연동 |
-| AI Server | Deployment | 2 | ai | RunPod 호출 (경량) |
+| AI Server | Deployment | 2 | general | RunPod 호출 (경량) |
 
 ### 4.2 Replica 수 산정
 
@@ -788,3 +877,50 @@ village-helm/
     └── _helpers.tpl
 
 ```
+
+### values.yaml 예시
+
+```yaml
+# values-prod.yaml
+global:
+  environment: production
+  imageRegistry: 123456789.dkr.ecr.ap-northeast-2.amazonaws.com
+
+mainServer:
+  replicaCount: 4
+  image:
+    repository: village/main-server
+    tag: v1.0.0
+  resources:
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+  hpa:
+    enabled: true
+    minReplicas: 4
+    maxReplicas: 15
+    targetCPU: 70
+
+webServer:
+  replicaCount: 3
+  image:
+    repository: village/web-server
+    tag: v1.0.0
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+
+chatServer:
+  replicaCount: 3
+  image:
+    repository: village/chat-server
+    tag: v1.0.0
+  nodeSelector:
+    node-group: realtime
+
+```
+
