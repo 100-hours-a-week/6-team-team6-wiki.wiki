@@ -108,7 +108,7 @@ EKS는 Control Plane을 AWS가 관리하기 때문에 사용자 입장에서는 
 | **인증서 관리** | 수동 갱신 필요 (1년 만료), 누락 시 클러스터 중단 | AWS가 자동 관리 |
 | **운영 인력** | 인프라 전담 인력 필요 | DevOps 팀이 워크로드에 집중 가능 |
 
-MAU 100만, 피크 동접 60,000명 규모에서 Master HA(3대)를 구성하면 EKS 대비 오히려 비용이 비싸지며etcd 장애로 클러스터 전체 상태를 잃는 리스크는 비즈니스에 치명적입니다.
+MAU 100만, 피크 동접 60,000명 규모에서 Master HA(3대)를 구성하면 EKS 대비 오히려 비용이 비싸지며 etcd 장애로 클러스터 전체 상태를 잃는 리스크는 비즈니스에 치명적입니다.
 
 | 구분 | 선택 | 이유 |
 | --- | --- | --- |
@@ -140,12 +140,8 @@ MAU 100만, 피크 동접 60,000명 규모에서 Master HA(3대)를 구성하면
 ## 3. 클러스터 아키텍처 설계
 
 ### 3.1 빌리지 서비스 구조
-
-우리 서비스는 MSA가 아니다. Spring Boot 모놀리스가 물품 CRUD, 그룹 관리, 인증, 채팅(WebSocket), 알림(WebSocket)을 모두 처리한다. 별도 마이크로서비스로 분리된 것은 Next.js(프론트엔드 SSR/CSR)와 FastAPI(AI 오케스트레이션)뿐이다.
-
-```
 [빌리지 서비스 구조 — 멀티모달 모놀리스]
-
+```
 ├── Next.js (Web Server)
 │   └── 프론트엔드 SSR/CSR, 정적 자산 서빙
 │
@@ -172,7 +168,8 @@ MAU 100만, 피크 동접 60,000명 규모에서 Master HA(3대)를 구성하면
 
 ### 3.2 워크로드 성격 분류
 
-여기서 중요한 관점이 하나 있다. **같이 죽어도 되는 것끼리 묶고, 같이 죽으면 안 되는 것은 분리한다.** 진짜 경계는 서비스 이름이 아니라, **stateless request-serving plane**과 **stateful memory-sensitive plane**이다.
+**같이 죽어도 되는 것끼리 묶고, 같이 죽으면 안 되는 것은 분리한다.** 
+(stateless와 stateful 로 분리한다)
 
 | 컴포넌트 | 성격 | 스케일 방식 | 실패 시 영향 | 메모리 특성 |
 | --- | --- | --- | --- | --- |
@@ -182,25 +179,23 @@ MAU 100만, 피크 동접 60,000명 규모에서 Master HA(3대)를 구성하면
 | RabbitMQ | **Stateful** | 수동/고정 | 비동기 메시지 유실 | Watermark 민감 |
 | Qdrant | **Stateful** | 벡터 수에 비례 | 추천/검색 불가 | 벡터 수 × 차원 × 4B × 1.5 |
 
-Next.js, Spring Boot, FastAPI는 공통적으로 stateless에 가깝고, HPA/rolling update/auto-healing의 대상이며, scale-out 방향이 "replica 증가"다. 반면 RabbitMQ는 메모리 watermark가 중요한 stateful 워크로드이고, Qdrant는 벡터 수와 차원에 따라 메모리 사용량이 결정되는 메모리 집약 워크로드다.
-
-이 둘을 app 노드와 섞으면, **node memory pressure가 생겼을 때 app과 data가 함께 흔들린다.** kubelet은 메모리 압박 시 Pod를 선제적으로 종료(eviction)할 수 있고, OOM이 먼저 오면 kernel OOM killer가 개입한다. 그래서 기본 배치는 **control-plane / app / data 3계층**으로 시작한다.
+Next.js, Spring Boot, FastAPI는 공통적으로 stateless에 가깝고, HPA/rolling update/auto-healing의 대상이며, scale-out 방향이 "replica 증가"다. 
+반면 RabbitMQ와 Qdrant는 stateful하며, 단순한 replica 증가로 해결되지 않는다
+이들을 섞으면 scaleout되는 app Pod 들에 의해서 data pod들의 자원 사용에 영향을 끼칠 수 있다.
+request와 limit을 잘 관리하면 QoS에 의해서 OOM killer가 app pod를 우선으로 내보내겠지만, 그 이전까진 영향을 받는 것은 마찬가지이다.
 
 ---
 
 ## 4. 네임스페이스 설계
 
-### 4.1 왜 서비스 이름이 아니라 운영 경계로 나누는가
-
-네임스페이스를 설계할 때 가장 먼저 떠오르는 방식은 서비스 이름 기준 분리다. `village-auth`, `village-chat`, `village-notification` 식으로 나누는 것이다. 하지만 우리 서비스는 MSA가 아니다. Spring Boot 모놀리스가 인증, 채팅, 알림을 모두 처리한다. 기능은 구분될 수 있어도, 실제로는 같은 릴리즈 안에서 함께 움직이고 같은 파이프라인을 탄다. 서비스별 네임스페이스 분리는 운영 복잡도만 늘리고 실질적인 격리 효과는 없다.
-
+### 4.1 namespace 목적
 네임스페이스로 할 수 있는 것은 크게 네 가지다.
 
 **1) 배포 경계**: 같은 네임스페이스 안의 리소스는 같은 ArgoCD Application으로 관리할 수 있다. 배포 단위가 곧 네임스페이스 단위가 된다. 앱만 수정해서 배포해야 하는데 RabbitMQ 설정이 같은 배포 범위 안에 있으면, 단순한 앱 릴리즈가 stateful 컴포넌트의 재적용 위험까지 가져온다.
 
 **2) 권한 경계**: RBAC은 네임스페이스 단위로 적용된다. 앱 배포를 수행하는 CI/CD 서비스 어카운트가 데이터 계층의 Secret(DB 비밀번호, RabbitMQ 인증정보)까지 접근할 수 있으면 안 된다.
 
-**3) 리소스 정책 경계**: ResourceQuota, LimitRange, NetworkPolicy는 네임스페이스 단위로 적용된다. Stateless 앱은 HPA로 탄력적으로 확장되어야 하지만, RabbitMQ는 보수적인 자원 설정이 필요하다. 같은 정책 공간에 두면 한쪽에 맞추면 다른 쪽이 어긋난다.
+**3) 리소스 정책 경계**: ResourceQuota, LimitRange, NetworkPolicy는 네임스페이스 단위로 적용된다. Stateless 앱은 HPA로 탄력적으로 확장되어야 하지만, RabbitMQ는 보수적인 자원 설정이 필요하다.
 
 **4) 운영 절차 경계**: 앱 Pod는 재시작과 롤링 업데이트에 유연하지만, RabbitMQ는 재시작 순서와 디스크 상태를 고려해야 한다. 모니터링 도구는 장애 시 가장 먼저 확인해야 할 대상이므로, 사용자 서비스와 같은 경계에 섞으면 안 된다.
 
@@ -210,38 +205,21 @@ Next.js, Spring Boot, FastAPI는 공통적으로 stateless에 가깝고, HPA/rol
 
 | 네임스페이스 | 포함 리소스 | 분리 이유 |
 | --- | --- | --- |
-| **village-app** | Next.js, Spring Boot, FastAPI Deployment/Service/HPA | 같은 릴리즈 흐름, 같은 배포 파이프라인, stateless 운영 전략 |
-| **village-data** | RabbitMQ StatefulSet, Qdrant StatefulSet | 배포 주기가 다르고, 재시작 영향이 크며, 스토리지/백업 절차가 별도 |
-| **village-edge** | ingress-nginx, cert-manager | TLS 인증서, 라우팅 정책은 앱 코드와 무관한 별도 책임 |
-| **village-ops** | ArgoCD, Prometheus, Grafana, Loki, metrics-server | 운영 도구는 사용자 트래픽을 처리하지 않지만, 장애 분석에 필수 |
+| **billage-app** | Next.js, Spring Boot, FastAPI Deployment/Service/HPA | 같은 릴리즈 흐름, 같은 배포 파이프라인, stateless 운영 전략 |
+| **billage-data** | RabbitMQ StatefulSet, Qdrant StatefulSet | 배포 주기가 다르고, 재시작 영향이 크며, 스토리지/백업 절차가 별도 |
+| **billage-edge** | ingress-nginx, cert-manager | TLS 인증서, 라우팅 정책은 앱 코드와 무관한 별도 책임 |
+| **billage-ops** | ArgoCD, Prometheus, Grafana, Loki, metrics-server | 운영 도구는 사용자 트래픽을 처리하지 않지만, 장애 분석에 필수 |
 
 **실제 운영에서 이 분리가 효과를 발휘하는 사례:**
 
-ArgoCD로 앱을 배포할 때, `village-app`에 대한 Application과 `village-data`에 대한 Application을 별도로 구성한다. Spring Boot 코드를 수정해서 배포할 때 RabbitMQ StatefulSet이 재적용되는 일이 없다. 반대로 RabbitMQ 설정을 변경할 때도 앱 Deployment가 영향받지 않는다.
+ArgoCD로 앱을 배포할 때, `billage-app`에 대한 Application과 `billage-data`에 대한 Application을 별도로 구성한다. Spring Boot 코드를 수정해서 배포할 때 RabbitMQ StatefulSet이 재적용되는 일이 없다. 반대로 RabbitMQ 설정을 변경할 때도 앱 Deployment가 영향받지 않는다.
 
-노드 드레인 시, `village-data`의 PDB는 RabbitMQ quorum을 보호하는 설정이고, `village-app`의 PDB는 최소 가용 replica를 보장하는 설정이다. 같은 네임스페이스에 있으면 이 정책을 서로 다르게 적용하기 어렵다.
+노드 드레인 시, `billage-data`의 PDB는 RabbitMQ quorum을 보호하는 설정이고, `billage-app`의 PDB는 최소 가용 replica를 보장하는 설정이다. 같은 네임스페이스에 있으면 이 정책을 서로 다르게 적용하기 어렵다.
 
 ---
 
 ## 5. 리소스 계산:
-
-### 기존 계산
-
-**실험 환경 (2 CPU / 4GB RAM EC2)**
-
-- 트래픽 유입 전, OS 제외 초기 메모리 사용량: 약 1.2GB
-- MySQL: 444MB (Buffer Pool 128MB 포함, 순수 오버헤드 약 350MB)
-- Spring Boot WAS: 566MB
-
-MySQL은 RDS로 빠지므로, 클러스터 안에서 가장 믿을 수 있는 하한은 **Spring Boot 566MB idle**이다.
-
-그런데 이 숫자에서 바로 limit를 정하면 안 된다. idle RSS는 "살아있다"의 숫자이고, request는 "실서비스에서 안정적으로 돌린다"의 숫자다. Spring Boot의 경우 JVM 힙, JDBC 커넥션 풀, JSON 직렬화, WebSocket 세션 증가를 감안해야 한다.
-
-**566MB × 1.8 ≈ 1GiB**
-
-이건 감이 아니라, 실측 idle에 startup 후 steady-state 여유를 얹은 값이다.
-
-### 5.2 컴포넌트별 리소스 산정
+### 5.1 컴포넌트별 리소스 산정
 
 | 컴포넌트 | CPU request | Memory request | CPU limit | Memory limit | 산정 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -252,7 +230,7 @@ MySQL은 RDS로 빠지므로, 클러스터 안에서 가장 믿을 수 있는 �
 | **Qdrant** | 500m | 2Gi | 1000m | 4Gi | 768d 기준 10만 벡터 ~0.43Gi, 초기 여유 포함 |
 | **Ingress Controller** | 100m | 128Mi | 200m | 256Mi | Nginx ingress 기본 요구량 |
 
-### 5.3 최소 Replica 수 산정
+### 5.2 최소 Replica 수 산정
 
 Pod 수를 정하기 전에, 먼저 각 컴포넌트의 특성을 고려해야 한다.
 
@@ -280,7 +258,7 @@ AI 오케스트레이션은 RunPod 호출 대기가 대부분이라 CPU 부하�
 
 외부 트래픽 진입점이므로 단일 장애점이면 안 된다. **최소 2 Pod**.
 
-### 5.4 전체 리소스 합산
+### 5.3 전체 리소스 합산
 
 **App plane baseline (최소 운영 상태)**
 
@@ -486,7 +464,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: spring-boot
-  namespace: village-app
+  namespace: billage-app
 spec:
   replicas: 3
   selector:
@@ -520,7 +498,7 @@ spec:
             app: spring-boot
       containers:
       - name: spring-boot
-        image: village/spring-boot:v1.0.0
+        image: billage/spring-boot:v1.0.0
         resources:
           requests:
             cpu: "750m"
@@ -659,7 +637,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-all
-  namespace: village
+  namespace: billage
 spec:
   podSelector: {}
   policyTypes:
@@ -780,7 +758,7 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: main-server-hpa
-  namespace: village
+  namespace: billage
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
@@ -927,7 +905,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: main-server-pdb
-  namespace: village
+  namespace: billage
 spec:
   minAvailable: 75%  # 최소 75% Pod 유지
   selector:
@@ -969,7 +947,7 @@ Developer → Git Push → GitHub Repository
 ### ArgoCD 프로젝트 구조
 
 ```
-village-k8s-manifests/
+billage-k8s-manifests/
 ├── apps/
 │   ├── web-server/
 │   │   ├── deployment.yaml
@@ -999,17 +977,17 @@ village-k8s-manifests/
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: village-production
+  name: billage-production
   namespace: argocd
 spec:
   project: default
   source:
-    repoURL: https://github.com/village/k8s-manifests.git
+    repoURL: https://github.com/billage/k8s-manifests.git
     targetRevision: main
     path: apps
   destination:
     server: https://kubernetes.default.svc
-    namespace: village
+    namespace: billage
   syncPolicy:
     automated:
       prune: true       # 삭제된 리소스 자동 정리
